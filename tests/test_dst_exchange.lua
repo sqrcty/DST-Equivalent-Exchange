@@ -1,0 +1,347 @@
+package.path = "scripts/?.lua;"..package.path
+function Class(init)
+    local c = {}
+    c.__index = c
+    return setmetatable(c,{__call=function(_, ...)
+        local obj = setmetatable({},c)
+        init(obj,...)
+        return obj
+    end})
+end
+local Account = require("components/ee_account")
+local catalog = require("ee_catalog")
+function SpawnPrefab(id,n)
+    local stack = {n=n or 1,maxsize=40}
+    function stack:StackSize() return self.n end
+    function stack:SetStackSize(x) self.n=x end
+    function stack:Get(x)
+        assert(x>0 and x<self.n)
+        self.n=self.n-x
+        return SpawnPrefab(id,x)
+    end
+    return {prefab=id,components={inventoryitem={},stackable=stack},
+        HasTag=function() return false end, IsValid=function(self) return not self.dead end,
+        Remove=function(self) assert(not self.dead) self.dead=true end}
+end
+local function player()
+    local inv={}
+    function inv:GetNumSlots() return 15 end
+    function inv:GetItemInSlot(i) return self[i] end
+    function inv:GetItemSlot(v) for i=1,15 do if self[i]==v then return i end end end
+    function inv:RemoveItem(v) self[self:GetItemSlot(v)]=nil return v end
+    function inv:CanAcceptCount(v,n) return self.full and 0 or n end
+    function inv:GiveItem(v)
+        for i=1,15 do if not self[i] then self[i]=v return true end end
+    end
+    local p={components={inventory=inv}}
+    return Account(p),inv
+end
+local a,inv=player()
+inv[1]=SpawnPrefab("log",4)
+inv[2]=SpawnPrefab("log",8)
+a:Trade("sell","log",1)
+assert(a.units==0 and inv[1].components.stackable.n==4)
+a:Trade("learn","log",1)
+a:Trade("learn","log",1)
+assert(a.known.log and a.units==0 and inv[1].components.stackable.n==3)
+a:Trade("sell","log",10)
+assert(a.units==3200 and not inv[1] and inv[2].components.stackable.n==1)
+inv.full=true
+a:Trade("buy","log",1)
+inv.full=false
+a:Trade("buy","log",10)
+a:Trade("buy","goldnugget",1)
+a:Trade("buy","log",-1)
+a:Trade("buy","purplegem",1)
+a:Trade("sell","log",10)
+assert(a.units==3200 and not inv[1])
+a:Trade("buy","log",1)
+assert(a.units==2800 and inv[1].prefab=="log")
+local b=player()
+assert(b.units==0 and not b.known.log)
+b:OnLoad(a:OnSave())
+assert(b.units==2800 and b.known.log)
+local _,state=a:Snapshot()
+local info=catalog.unpackState(state)
+assert(info[catalog.index.log].count==2 and info[catalog.index.log].known)
+for _,eq in ipairs({false,true}) do
+    for _,boss in ipairs({false,true}) do
+        local acc,bag=player()
+        acc.equipment,acc.boss=eq,boss
+        local _,packed=acc:Snapshot()
+        local data,_,total=catalog.unpackState(packed)
+        for id,ok in pairs({axe=eq,deerclops_eyeball=boss,hivehat=eq and boss,log=true}) do
+            assert((data[catalog.index[id]]~=nil)==ok)
+            bag[1]=SpawnPrefab(id,2)
+            acc:Trade("learn",id,1)
+            assert((acc.known[id]==true)==ok)
+            acc.known[id]=true
+            acc.units=100000
+            acc:Trade("sell",id,1)
+            if not ok then assert(acc.units==100000) end
+            acc:Trade("buy",id,1)
+            if not ok then assert(acc.units==100000) end
+        end
+        print("Equipment/Boss",eq,boss,total)
+    end
+end
+local food,slots=player()
+food.known.meat=true
+for i=1,2 do
+    slots[i]=SpawnPrefab("meat",5)
+    local quality=i*.25
+    slots[i].components.perishable={GetPercent=function() return quality end}
+end
+local _,packed=food:Snapshot()
+assert(catalog.unpackState(packed)[catalog.index.meat].quote==320)
+food:Trade("sell","meat",10)
+assert(food.units==4800)
+food.equipment=true
+food.known.axe=true
+slots[1]=SpawnPrefab("axe")
+slots[1].components.stackable=nil
+slots[1].components.finiteuses={GetPercent=function() return .5 end}
+food:Trade("sell","axe",1)
+assert(food.units==4800+catalog.prices.axe*40 and not slots[1])
+slots[1]=SpawnPrefab("axe")
+slots[1].components.container={}
+food:Trade("sell","axe",1)
+assert(slots[1])
+
+for _,row in ipairs(catalog.rows) do
+    local id,cost=unpack(row)
+    local acc,bag=player()
+    acc.equipment,acc.boss=true,true
+    acc.known[id]=true
+    local n=row[4]>=10 and 10 or 1
+    acc.units=cost*100*n
+    acc:Trade("buy",id,n)
+    assert(acc.units==0 and bag[1].components.stackable.n==n,id)
+    acc:Trade("sell",id,n)
+    assert(acc.units==cost*80*n and not bag[1],id)
+end
+local socket,slots2=player()
+socket.boss=true
+slots2[1]=SpawnPrefab("alterguardianhatshard")
+slots2[1].components.container={IsEmpty=function() return false end,IsOpen=function() return false end}
+socket:Trade("learn","alterguardianhatshard",1)
+assert(not socket.known.alterguardianhatshard and slots2[1])
+slots2[1].components.container.IsEmpty=function() return true end
+socket:Trade("learn","alterguardianhatshard",1)
+assert(socket.known.alterguardianhatshard and not slots2[1])
+local money=require("ee_money")
+local legacy=player()
+legacy:OnLoad({units=73,known={log=true}})
+assert(legacy.units==1460 and legacy.known.log)
+legacy:OnLoad(legacy:OnSave())
+assert(legacy.units==1460 and money.display(legacy.units)=="14.6 EMC")
+assert(money.display(5)=="0.05 EMC" and money.display(150)=="1.5 EMC")
+assert(money.rate(nil)==80 and money.rate(101)==80)
+assert(money.sell(1,50,.5)==25 and money.sell(1,50,.333)==16)
+dofile("modinfo.lua")
+assert(configuration_options[1].default==80 and #configuration_options[1].options==20)
+for _,option in ipairs(configuration_options[1].options) do
+    local pct=option.data
+    local acc,bag=player()
+    acc.sellPercent=pct
+    acc.known.cutgrass=true
+    bag[1]=SpawnPrefab("cutgrass",10)
+    for i=1,10 do acc:Trade("sell","cutgrass",1) end
+    assert(acc.units==pct*10)
+    bag[1]=SpawnPrefab("cutgrass",10)
+    acc:Trade("sell","cutgrass",10)
+    assert(acc.units==pct*20)
+    acc:Trade("buy","cutgrass",1)
+    assert(acc.units==pct*20-100)
+end
+local loop,bag=player()
+loop.sellPercent=100
+loop.known.cutgrass=true
+loop.units=17000001
+for i=1,10000 do
+    loop:Trade("buy","cutgrass",1)
+    loop:Trade("sell","cutgrass",1)
+end
+assert(loop.units==17000001 and not bag[1])
+loop.sellPercent=50
+loop:Trade("buy","cutgrass",1)
+loop:Trade("sell","cutgrass",1)
+loop:OnLoad(loop:OnSave())
+assert(loop.units==16999951)
+print("PASS: 20 rates, legacy migration, 10000 round trips and fractional EMC")
+local v=catalog.prices
+assert(catalog.roundUnit(24,4)==6 and catalog.roundUnit(8,6)==1)
+assert(catalog.roundUnit(9,6)==2 and catalog.roundUnit(11,6)==2)
+local function verifyRecipe(id,qty,cost,expected)
+    assert(v[id]==expected and catalog.rows[catalog.index[id]][2]==expected,id)
+    assert(money.sell(v[id],100)*qty<=money.buy(cost,1),id)
+end
+verifyRecipe("cannonball_rock_item",4,2*v.cutstone+v.gunpowder,6)
+verifyRecipe("trident",1,3*v.gnarwail_horn+4*v.kelp+2*v.twigs,412)
+verifyRecipe("fence_item",6,3*v.twigs+v.rope,1)
+verifyRecipe("turf_forest",4,v.twigs+v.pinecone,1)
+verifyRecipe("turf_grass",4,v.cutgrass+v.petals,1)
+verifyRecipe("turf_deciduous",4,v.twigs+v.acorn,1)
+assert(v.log>=2*v.twigs and v.log<=3*v.twigs and v.rope<=2*v.cutgrass)
+print("PASS: integer rounding, 6 recipes at 100%, Wilson and Walter")
+assert(v.log*4<=3*v.twigs*5 and v.twigs*8<=v.log*5)
+assert(v.marble*4<=6*v.rocks*5)
+print("PASS: account, inventory, persistence, validation, Wilson, "..#catalog.rows.." round trips")
+
+-- Simulate the host/client boundary without starting a world.
+GLOBAL=_G
+STRINGS={NAMES={LOG="木头"},CHARACTERS={GENERIC={DESCRIBE={}}},RECIPE_DESC={}}
+TECH={SCIENCE_TWO=2}
+UICOLOURS={}
+KEY_F6=6
+function GetModConfigData(k) if k=="sell_percent" then return 50 end return "KEY_F6" end
+function Ingredient(id,n) return {id,n} end
+function AddRecipe2(id,ingredients,tech) assert(id=="ee_table" and tech==2 and #ingredients==4) end
+local hook,key,client,server,active,clock,inrange
+function AddPlayerPostInit(fn) hook=fn end
+function AddClientModRPCHandler(ns,id,fn) client=fn end
+function AddModRPCHandler(ns,id,fn) server=fn end
+function GetModRPC(_,id) return id end
+GetClientModRPC=GetModRPC
+function GetTime() return clock end
+TheNet={IsDedicated=function() return false end}
+TheWorld={ismastersim=true}
+TheSim={FindEntities=function() return inrange and {1} or {} end}
+TheInput={AddKeyDownHandler=function(_,k,fn) assert(k==6) key=fn end}
+TheFrontEnd={GetActiveScreen=function() return active end,
+    PushScreen=function(_,panel) active=panel end,
+    PopScreen=function() active=ThePlayer.HUD end}
+local function widget(fn)
+    return setmetatable({click=fn,SetOnClick=function(t,f) t.click=f end,SetTexture=function(t,a,s) t.tex=s end,Enable=function(t) t.disabled=false end,Disable=function(t) t.disabled=true end,AddChild=function(_,w) return w end,
+        GetString=function(t) return t.s or "" end,SetString=function(t,s) t.s=s end,
+        Show=function(t) t.hidden=false end,Hide=function(t) t.hidden=true end},
+        {__index=function() return function() end end})
+end
+package.loaded["widgets/screen"]={_ctor=function(t,name) t.name=name t.AddChild=widget().AddChild end}
+for _,id in ipairs({"text","textedit","image","imagebutton","widget"}) do package.loaded["widgets/"..id]=widget end
+package.loaded["widgets/redux/templates"]={RectangleWindow=widget,ScreenRoot=widget,StandardButton=widget}
+function GetInventoryItemAtlas(tex) return "images/inventoryimages.xml" end
+MOUSEBUTTON_LEFT=1
+package.loaded['widgets/textedit']=function()
+    local w=widget()
+    w.editing=false
+    function w:SetForceEdit(force) self.force_edit=force end
+    function w:SetEditing(value)
+        self.editing=value
+        if self.force_edit then TheFrontEnd.textProcessorWidget=value and self or nil end
+    end
+    function w:OnMouseButton(button,down)
+        if button==MOUSEBUTTON_LEFT and down then self._clicked_inside=true return true end
+    end
+    return w
+end
+local baseclass=Class
+Class=function(parent,init) return baseclass(init or parent) end
+local function makeplayer(userid)
+    local _,inventory=player()
+    local p={userid=userid,HUD={},IsValid=function() return true end,HasTag=function() return false end,
+        Transform={GetWorldPosition=function() return 0,0,0 end},
+        components={inventory=inventory,health={IsDead=function() return false end}},
+        AddComponent=function(self,id) self.components[id]=Account(self) end}
+    hook(p)
+    return p
+end
+function SendModRPCToServer(_,...) clock=clock+1 server(ThePlayer,...) end
+function SendModRPCToClient(_,userid,...) assert(userid==ThePlayer.userid) client(...) end
+dofile("modmain.lua")
+ThePlayer=makeplayer("host")
+active=ThePlayer.HUD
+clock=0
+ThePlayer.components.inventory[1]=SpawnPrefab("log",11)
+key()
+assert(active==ThePlayer.HUD)
+inrange=true
+key()
+assert(active.total>1 and active.selected==3 and active.buy.hidden)
+local caret = {ShowEditCursor=function(t,v) t.visible=v end}
+active.search.inst={TextWidget=caret}
+active.search:SetString("")
+active.search.focus=true
+assert(not active.search.editing and not TheFrontEnd.textProcessorWidget)
+active.search:OnMouseButton(2,true,0,0)
+assert(not active.search.editing)
+assert(active.search:OnMouseButton(MOUSEBUTTON_LEFT,true,0,0))
+active.search.focus=false
+assert(active.search.editing and active.search._clicked_inside and TheFrontEnd.textProcessorWidget==active.search)
+active:OnUpdate(.01)
+assert(caret.visible)
+active:OnUpdate(.51)
+assert(not caret.visible)
+active:OnUpdate(.50)
+assert(caret.visible)
+active:OnUpdate(.50)
+assert(not caret.visible)
+active.search:SetString("log")
+active:OnUpdate(.01)
+assert(caret.visible)
+active.search:SetEditing(false)
+assert(not TheFrontEnd.textProcessorWidget)
+print('PASS: click to edit, retain input on mouse leave, release on blur')
+active.search:SetString("")
+active:OnUpdate(.01)
+assert(not caret.visible)
+print("PASS: caret focus, blink, typing and blur")
+for i,c in ipairs(active.cells) do
+    assert(c.icon.tex==catalog.rows[i][1]..".tex")
+    c.button.click()
+    assert(active.selected==i and active.preview.tex==c.icon.tex)
+    assert(active.learn.disabled==(i~=3))
+end
+local function search(s)
+    active.search:SetString(s)
+    active:OnUpdate(.1)
+end
+search("no result")
+assert(active.details.hidden and not active.selected)
+search("GOLDNUGGET")
+assert(active.cells[1].id=="goldnugget" and active.preview.tex=="goldnugget.tex")
+search("木头")
+assert(active.cells[1].id=="log" and active.cells[2].button.hidden)
+active.learn.click()
+assert(not active.buy.hidden and active.buy.disabled and not active.sell10.disabled)
+active.sell10.click()
+assert(active.sellPercent==50 and active.value.s=="2.0 EMC")
+assert(active.balance.s=="20.0 EMC" and active.sell.disabled and active.buy10.disabled)
+active.buy.click()
+assert(active.balance.s=="16.0 EMC" and not active.sell.disabled)
+search("")
+assert(active.selected==3 and active.cells[3].count.s=="1" and not active.cells[3].mark.hidden)
+assert(active.cells[1].icon.tex=="cutgrass.tex")
+active:Turn(-1)
+assert(active.page==active.total and active.selected>25)
+active:Turn(1)
+assert(active.selected==3)
+active.groupButton.click()
+assert(active.total==1)
+active.filterButton.click()
+assert(active.cells[1].id=="log" and active.cells[2].button.hidden)
+active.filterButton.click()
+assert(active.selected~=3)
+active.filterButton.click()
+assert(active.selected==3)
+active.group,active.filter=1,1
+search("tomato")
+local found=false
+for _,cell in ipairs(active.cells) do
+    if cell.index and cell.id=="tomato" then
+        assert(cell.icon.tex=="quagmire_tomato.tex")
+        found=true
+    end
+end
+assert(found)
+search("deerclops_eyeball")
+assert(active.details.hidden)
+print("PASS: pagination, filters, search, hidden boss, icons")
+local other=makeplayer("guest")
+assert(other.components.ee_account.units==0 and not other.components.ee_account.known.log)
+inrange=false
+SendModRPCToServer(nil,"buy","log",1)
+assert(ThePlayer.components.ee_account.units==1600)
+active:OnUpdate(.3)
+assert(active==ThePlayer.HUD)
+print("PASS: simulated RPC, player isolation, range, pagination, search, learn and sell")

@@ -1,0 +1,11 @@
+*.zip
+*.tmp
+*.log
+*.bak
+*.swp
+*~
+*.luac
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
