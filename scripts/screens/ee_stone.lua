@@ -24,7 +24,8 @@ local Panel=Class(Screen,function(self,request,equipped)
     self.mode,self.pair=1,1
     local root=self:AddChild(T.ScreenRoot())
     root:AddChild(T.RectangleWindow(810,564))
-    label(root,0,228,36,"贤者之石")
+    label(root,-253,228,36,"贤者之石")
+    self.balance=label(root,30,228,29,"EMC ...",jade)
     button(root,301,228,105,"关闭",function() TheFrontEnd:PopScreen(self) end)
     self.convert=button(root,-112,170,208,"固定配对",function() self:Select(self.pair) end)
     self.recycle=button(root,112,170,208,"范围分解",function() self:Select(0) end)
@@ -96,7 +97,8 @@ function Panel:Preview()
     self.request("stone",self.mode,0)
 end
 
-function Panel:Result(mode,message,token,list)
+function Panel:Result(mode,message,token,list,balance)
+    if balance then self.balance:SetString(balance) end
     if mode~=self.mode then return end
     self:Clear()
     self.note:SetString(message)

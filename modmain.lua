@@ -71,7 +71,7 @@ AddModRPCHandler(ns,"request",function(player,op,id,n)
     local now = G.GetTime()
     if account.nexttime and now < account.nexttime then
         if op=="stone" then
-            SendModRPCToClient(GetClientModRPC(ns,"stone"),player.userid,id,"操作太快，请刷新",0,"")
+            SendModRPCToClient(GetClientModRPC(ns,"stone"),player.userid,id,"操作太快，请刷新",0,"",money.display(account.units))
         end
         return
     end
@@ -82,7 +82,7 @@ AddModRPCHandler(ns,"request",function(player,op,id,n)
         if not player.sg or not player.sg:HasStateTag("busy") then
             msg,token,list=stone.request(account,id,n,now)
         end
-        SendModRPCToClient(GetClientModRPC(ns,"stone"),player.userid,id,msg,token or 0,list or "")
+        SendModRPCToClient(GetClientModRPC(ns,"stone"),player.userid,id,msg,token or 0,list or "",money.display(account.units))
         return
     end
     local message = "只读取主物品栏，学习消耗 1 件"
@@ -101,9 +101,9 @@ AddModRPCHandler(ns,"request",function(player,op,id,n)
     SendModRPCToClient(GetClientModRPC(ns,"state"), player.userid, money.encode(units),state,message,account.sellPercent)
 end)
 
-AddClientModRPCHandler(ns,"stone",function(mode,message,token,list)
+AddClientModRPCHandler(ns,"stone",function(mode,message,token,list,balance)
     local screen=G.TheFrontEnd:GetActiveScreen()
-    if screen and screen.name=="EEStoneScreen" then screen:Result(mode,message,token,list) end
+    if screen and screen.name=="EEStoneScreen" then screen:Result(mode,message,token,list,balance) end
 end)
 
 AddClientModRPCHandler(ns,"prices",function(i,count,chunk)

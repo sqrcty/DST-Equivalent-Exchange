@@ -475,6 +475,7 @@ local disabled=drop("deerclops_eyeball",1)
 account.known.deerclops_eyeball=true
 key()
 assert(active.name=="EEStoneScreen" and active.confirm.disabled)
+assert(active.balance.s=="16.0 EMC")
 account.known.rocks=true
 active.refresh.click()
 assert(active.token and active.items[1]=="木头 × 3")
@@ -493,10 +494,12 @@ fail=false
 active.refresh.click()
 active.confirm.click()
 assert(rocks.dead and not logs.dead and account.units==1600)
+assert(active.balance.s=="16.0 EMC")
 assert(#created==2 and created[1].prefab=="log" and created[1].components.stackable.n==20
     and created[2].components.stackable.n==10)
 active.recycle.click()
 assert(active.mode==0 and #active.items==1 and active.token)
+assert(active.balance.s=="16.0 EMC")
 logs.components.stackable.n=2
 active.confirm.click()
 assert(not logs.dead and account.units==1600)
@@ -511,12 +514,14 @@ active.confirm.click()
 assert(not logs.dead)
 account.units=require("ee_money").max
 active.refresh.click()
+assert(active.balance.s=="90071992547409.91 EMC")
 assert(not active.token)
 account.units=1600
 active.refresh.click()
 local token=active.token
 active.confirm.click()
 assert(logs.dead and account.units==2000 and not active.token)
+assert(active.balance.s=="20.0 EMC")
 local more=drop("log",1)
 SendModRPCToServer(nil,"stone",0,token)
 assert(not more.dead and account.units==2000)
@@ -526,6 +531,7 @@ more.components.finiteuses={GetPercent=function() return .75 end}
 active.refresh.click()
 active.confirm.click()
 assert(more.dead and account.units==2300)
+assert(active.balance.s=="23.0 EMC")
 more=drop("log",1)
 active.convert.click()
 assert(active.mode==2)
