@@ -20,7 +20,7 @@ local function ensurePrices()
     pricedWorld=G.TheWorld
     G.print("[EMC] default recipes",report.calculated,"cycles",#report.cycles,"unresolved",#report.unresolved)
     for id,extra in G.pairs(report.surplus) do
-        G.print("[EMC] rounding surplus at 100% per batch",id,extra)
+        G.print("[EMC] minimum price surplus at 100% per batch",id,extra)
     end
     for _,group in G.ipairs(report.cycles) do G.print("[EMC] cycle",group) end
     for _,id in G.ipairs(report.unresolved) do G.print("[EMC] missing cost or ingredient",id) end

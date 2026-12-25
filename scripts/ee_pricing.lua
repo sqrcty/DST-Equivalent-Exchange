@@ -10,7 +10,8 @@ end
 function P.roundUnit(total,output)
     assert(total>=0 and total%1==0 and positive(output,MAX_COUNT))
     local remainder=total%output
-    return (total-remainder)/output + (2*remainder>=output and 1 or 0)
+    -- Discard the remainder before division so the quotient is integral.
+    return math.max(1,(total-remainder)/output)
 end
 
 local function readRecipe(name,r,active)
@@ -90,8 +91,7 @@ local function candidate(rule,prices)
         total=total+cost*n
         if total>MAX_PRICE*rule.output then return end
     end
-    -- A zero price would make unlimited withdrawals free.
-    return math.max(1,P.roundUnit(total,rule.output)),total
+    return P.roundUnit(total,rule.output),total
 end
 
 -- Each product uses only AllRecipes[product]. Do not let transmutations,

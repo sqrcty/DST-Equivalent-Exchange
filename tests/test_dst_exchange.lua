@@ -191,9 +191,12 @@ local base={a=1,b=2,c=3,self=7,dependent=50,unknown=10,x=3,final=30,
 local result,report=solve(recipes,base,{manual=15})
 assert(#report.cycles==2 and result.a==1 and result.b==2 and result.c==3)
 assert(result.self==7 and result.dependent==4 and result.unknown==10)
-assert(result.final==5 and result.manual==15 and result.invalid==42)
+assert(result.final==4 and result.manual==15 and result.invalid==42)
 assert(result.shop==9 and result.decon==8 and result.health==25)
-assert(report.surplus.final==1 and report.source.unknown=="fallback")
+assert(not report.surplus.final and report.source.unknown=="fallback")
+-- If a mod adds a sub-unit recipe, preserve the minimum and report the excess.
+local tiny,audit=solve({bundle=recipe({x=1},4)},{x=3,bundle=9})
+assert(tiny.bundle==1 and audit.surplus.bundle==1)
 local deep={}
 for i=1,3000 do deep["item"..i]=recipe({["item"..(i-1)]=1}) end
 assert(solve(deep,{item0=12,item3000=2}).item3000==12)
@@ -207,13 +210,15 @@ AllRecipes={
     cutstone=recipe({rocks=3}), gunpowder=recipe({rottenegg=1,charcoal=1,nitre=1}),
     cannonball_rock_item=recipe({cutstone=2,gunpowder=1},4),
     trident=recipe({gnarwail_horn=3,kelp=4,twigs=2}),
+    turf_marsh=recipe({cutreeds=1,spoiled_food=2},4),
+    turf_beard_rug=recipe({beardhair=2,cutgrass=2},4),
     fence_item=recipe({twigs=3,rope=1},6),
     turf_forest=recipe({twigs=1,pinecone=1},4),
     turf_grass=recipe({cutgrass=1,petals=1},4),
     turf_deciduous=recipe({twigs=1,acorn=1},4),
 }
 local report=catalog.rebuild(AllRecipes)
-assert(report.calculated==10 and report.surplus.fence_item==3)
+assert(report.calculated==12 and next(report.surplus)==nil)
 assert(v.boards==16 and v.rope==3 and v.cutstone==12 and v.gunpowder==20)
 AllRecipes.cutstone.ingredients[1].amount=4
 catalog.rebuild(AllRecipes)
@@ -221,19 +226,30 @@ assert(v.cutstone==16 and v.cannonball_rock_item==13)
 AllRecipes.cutstone.ingredients[1].amount=3
 catalog.rebuild(AllRecipes)
 assert(catalog.roundUnit(24,4)==6 and catalog.roundUnit(8,6)==1)
-assert(catalog.roundUnit(9,6)==2 and catalog.roundUnit(11,6)==2)
+assert(catalog.roundUnit(9,6)==1 and catalog.roundUnit(11,6)==1)
+for output=1,64 do
+    for total=0,512 do
+        local value=catalog.roundUnit(total,output)
+        assert(value>=1 and value%1==0)
+        if total<output then assert(value==1)
+        else assert(value*output<=total and (value+1)*output>total) end
+    end
+end
 local function verifyRecipe(id,qty,cost,expected)
     assert(v[id]==expected and catalog.rows[catalog.index[id]][2]==expected,id)
     assert(v[id]==catalog.roundUnit(cost,qty),id)
+    assert(money.sell(v[id],100)*qty<=money.buy(cost,1),id)
 end
 verifyRecipe("cannonball_rock_item",4,2*v.cutstone+v.gunpowder,11)
 verifyRecipe("trident",1,3*v.gnarwail_horn+4*v.kelp+2*v.twigs,412)
-verifyRecipe("fence_item",6,3*v.twigs+v.rope,2)
+verifyRecipe("fence_item",6,3*v.twigs+v.rope,1)
+verifyRecipe("turf_marsh",4,v.cutreeds+2*v.spoiled_food,2)
+verifyRecipe("turf_beard_rug",4,2*v.beardhair+2*v.cutgrass,6)
 verifyRecipe("turf_forest",4,v.twigs+v.pinecone,1)
 verifyRecipe("turf_grass",4,v.cutgrass+v.petals,1)
 verifyRecipe("turf_deciduous",4,v.twigs+v.acorn,1)
 assert(v.log>=2*v.twigs and v.log<=3*v.twigs and v.rope==3*v.cutgrass)
-print("PASS: integer rounding, default recipes and automatic repricing")
+print("PASS: integer floor, minimum, 100% recovery, default recipes and automatic repricing")
 assert(v.log*4<=3*v.twigs*5 and v.twigs*8<=v.log*5)
 assert(v.marble*4<=6*v.rocks*5)
 print("PASS: account, inventory, persistence, validation, Wilson, "..#catalog.rows.." round trips")
