@@ -68,6 +68,7 @@ local Panel = Class(Screen,function(self, request, nearby)
     self.search = at(root,TextEdit(CHATFONT,24,""),-240,176)
     self.search:SetIdleTextColour(1,.92,.7,1)
     self.search:SetEditTextColour(1,1,1,1)
+    self.search:SetEditCursorColour(1,.90,.52,1)
     self.search:SetRegionSize(298,40)
     self.search:SetTextLengthLimit(32)
     self.search:EnableRegionSizeLimit(true)
@@ -213,6 +214,24 @@ function Panel:Refresh()
     self:Details()
 end
 
+-- Blink the native caret so cursor position and IME input stay in sync.
+function Panel:UpdateCaret(dt,text)
+    local editing = self.search.editing
+    if not editing and self.caretTime == nil then return end
+    if not editing then
+        self.caretTime, self.caretText = nil,nil
+    elseif self.caretText ~= text then
+        self.caretTime, self.caretText = 0,text
+    else
+        self.caretTime = (self.caretTime + dt) % 1
+    end
+    local show = self.caretTime ~= nil and self.caretTime < .5
+    if show ~= self.caretShown then
+        self.search.inst.TextWidget:ShowEditCursor(show)
+        self.caretShown = show
+    end
+end
+
 function Panel:OnUpdate(dt)
     if TheFrontEnd:GetActiveScreen() == self then
         self.elapsed = (self.elapsed or 0)+dt
@@ -220,7 +239,9 @@ function Panel:OnUpdate(dt)
             self.elapsed = 0
             if not self.nearby(ThePlayer) then TheFrontEnd:PopScreen(self) return end
         end
-        local query = self.search:GetString():lower()
+        local text = self.search:GetString()
+        self:UpdateCaret(dt,text)
+        local query = text:lower()
         if query ~= self.query then
             self.query, self.page = query, 1
             self:Refresh()
