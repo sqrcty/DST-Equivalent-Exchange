@@ -48,6 +48,17 @@ local function quote(item,percent)
     return money.sell(catalog.prices[item.prefab],percent,fraction)
 end
 
+function Account:GroundQuote(item)
+    local c=item.components
+    if c.container or c.trap or c.mine or not eligible(item) or c.inventoryitem.owner or not c.inventoryitem.canbepickedup
+        or item.entity:GetParent() or item:HasTag("smolder") or item:HasTag("fire")
+        or not self.known[item.prefab] then return end
+    local row=catalog.rows[catalog.index[item.prefab]]
+    if not catalog.allowed(row,self.equipment,self.boss) then return end
+    local value=quote(item,self.sellPercent)
+    if value>0 then return sizeOf(item),value end
+end
+
 local function scan(inv,name,percent)
     local counts,items,quotes={},{},{}
     for i=1,inv:GetNumSlots() do

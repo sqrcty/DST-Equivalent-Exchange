@@ -257,12 +257,13 @@ print("PASS: account, inventory, persistence, validation, Wilson, "..#catalog.ro
 -- Simulate the host/client boundary without starting a world.
 GLOBAL=_G
 STRINGS={NAMES={LOG="木头"},CHARACTERS={GENERIC={DESCRIBE={}}},RECIPE_DESC={}}
-TECH={SCIENCE_TWO=2}
+TECH={SCIENCE_TWO=2,MAGIC_TWO=3}
+EQUIPSLOTS={HANDS="hands"}
 UICOLOURS={}
 KEY_F6=6
 function GetModConfigData(k) if k=="sell_percent" then return 50 end return "KEY_F6" end
 function Ingredient(id,n) return {id,n} end
-function AddRecipe2(id,ingredients,tech) assert(id=="ee_table" and tech==2 and #ingredients==4) end
+function AddRecipe2(id,ingredients,tech) assert((id=="ee_table" and tech==2 and #ingredients==4) or (id=="ee_stone" and tech==3 and #ingredients==5)) end
 local hook,key,client,server,active,clock,inrange
 function AddPlayerPostInit(fn) hook=fn end
 client={}
@@ -421,3 +422,117 @@ assert(ThePlayer.components.ee_account.units==1600)
 active:OnUpdate(.3)
 assert(active==ThePlayer.HUD)
 print("PASS: simulated RPC, player isolation, range, pagination, search, learn and sell")
+
+
+-- Stone UI and server requests, away from any table.
+local account=ThePlayer.components.ee_account
+local inv=ThePlayer.components.inventory
+local held={prefab="ee_stone"}
+function inv:GetEquippedItem(slot) assert(slot=="hands") return held end
+ThePlayer.replica={inventory=inv}
+function ThePlayer:GetCurrentPlatform() return nil end
+local ground,created={},{}
+local spawn=SpawnPrefab
+local function drop(id,n)
+    local item=spawn(id,n)
+    item.GUID=#ground+1
+    ground[item.GUID]=item
+    item.components.inventoryitem.canbepickedup=true
+    item.entity={GetParent=function() end}
+    item.Transform=ThePlayer.Transform
+    item.GetCurrentPlatform=ThePlayer.GetCurrentPlatform
+    return item
+end
+function TheSim:FindEntities(x,y,z,radius,tags)
+    if radius==4 then return {} end
+    assert(radius==8 and tags[1]=="_inventoryitem")
+    return ground
+end
+local fail
+function SpawnPrefab(id)
+    if fail then return end
+    local item=spawn(id)
+    item.components.stackable.maxsize=id=="log" and 20 or 40
+    item.Transform={SetPosition=function(_,x,y,z) assert(x==0 and y==0 and z==0) end}
+    created[#created+1]=item
+    return item
+end
+local logs=drop("log",3)
+local rocks=drop("rocks",30)
+local owned=drop("log",4)
+owned.components.inventoryitem.owner=other
+local trap=drop("trap",1)
+trap.components.trap={}
+account.known.trap=true
+local bag=drop("log",1)
+bag.components.container={}
+local unknown=drop("goldnugget",2)
+local skin=drop("log",1)
+skin.skinname="skin"
+local boat=drop("log",1)
+function boat:GetCurrentPlatform() return {} end
+local disabled=drop("deerclops_eyeball",1)
+account.known.deerclops_eyeball=true
+key()
+assert(active.name=="EEStoneScreen" and active.confirm.disabled)
+account.known.rocks=true
+active.refresh.click()
+assert(active.token and active.items[1]=="木头 × 3")
+active.nextPair.click()
+assert(active.mode==3)
+active.nextPair.click()
+active.nextPair.click()
+active.nextPair.click()
+assert(active.mode==1)
+active.reverse.click()
+assert(active.mode==2 and active.token)
+fail=true
+active.confirm.click()
+assert(not rocks.dead and not active.token)
+fail=false
+active.refresh.click()
+active.confirm.click()
+assert(rocks.dead and not logs.dead and account.units==1600)
+assert(#created==2 and created[1].prefab=="log" and created[1].components.stackable.n==20
+    and created[2].components.stackable.n==10)
+active.recycle.click()
+assert(active.mode==0 and #active.items==1 and active.token)
+logs.components.stackable.n=2
+active.confirm.click()
+assert(not logs.dead and account.units==1600)
+active.refresh.click()
+logs.components.inventoryitem.owner=other
+active.confirm.click()
+assert(not logs.dead and not active.token)
+logs.components.inventoryitem.owner=nil
+active.refresh.click()
+clock=clock+16
+active.confirm.click()
+assert(not logs.dead)
+account.units=require("ee_money").max
+active.refresh.click()
+assert(not active.token)
+account.units=1600
+active.refresh.click()
+local token=active.token
+active.confirm.click()
+assert(logs.dead and account.units==2000 and not active.token)
+local more=drop("log",1)
+SendModRPCToServer(nil,"stone",0,token)
+assert(not more.dead and account.units==2000)
+for _,item in ipairs({boat,disabled,owned,bag,skin,unknown,trap}) do assert(not item.dead) end
+account.sellPercent=100
+more.components.finiteuses={GetPercent=function() return .75 end}
+active.refresh.click()
+active.confirm.click()
+assert(more.dead and account.units==2300)
+more=drop("log",1)
+active.convert.click()
+assert(active.mode==2)
+active.recycle.click()
+held=nil
+active.confirm.click()
+assert(not more.dead and account.units==2300)
+active:OnUpdate(.1)
+assert(active==ThePlayer.HUD)
+print("PASS: stone modes, eligibility, split stacks, failed spawn, changed drops, expiry, overflow, replay and unequip")
