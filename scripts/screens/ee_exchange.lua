@@ -69,7 +69,16 @@ local Panel = Class(Screen,function(self, request, nearby)
     self.search:SetIdleTextColour(1,.92,.7,1)
     self.search:SetEditTextColour(1,1,1,1)
     self.search:SetEditCursorColour(1,1,1,1)
-    self.search:SetRegionSize(298,40)
+    self.search:SetRegionSize(308,40)
+    -- Route typing to the clicked field even when another widget is hovered.
+    self.search:SetForceEdit(true)
+    local onMouseButton = self.search.OnMouseButton
+    self.search.OnMouseButton = function(field,button,down,x,y)
+        if button == MOUSEBUTTON_LEFT and down and not field.editing then
+            field:SetEditing(true)
+        end
+        return onMouseButton(field,button,down,x,y)
+    end
     self.search:SetTextLengthLimit(32)
     self.search:EnableRegionSizeLimit(true)
     button(root,-32,176,86,"清空",function()
