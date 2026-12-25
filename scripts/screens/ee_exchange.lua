@@ -1,76 +1,174 @@
 local Screen = require("widgets/screen")
+local Widget = require("widgets/widget")
 local Text = require("widgets/text")
 local TextEdit = require("widgets/textedit")
 local Image = require("widgets/image")
+local ImageButton = require("widgets/imagebutton")
 local T = require("widgets/redux/templates")
 local catalog = require("ee_catalog")
+local PAGE = 25
+local GOLD, CREAM, JADE = UICOLOURS.GOLD_SELECTED, {1,.94,.80,1}, {.53,.94,.79,1}
 local function title(id)
     return STRINGS.NAMES[id:upper()] or id
+end
+
+local function at(parent, child, x, y)
+    parent:AddChild(child)
+    child:SetPosition(x,y)
+    return child
+end
+
+local function label(parent,x,y,size,s,colour)
+    local t = at(parent,Text(CHATFONT,size,s,colour or GOLD),x,y)
+    t:SetClickable(false)
+    return t
+end
+
+local function rect(parent,x,y,w,h,r,g,b,a)
+    local bg = at(parent,Image("images/global.xml","square.tex"),x,y)
+    bg:SetSize(w,h)
+    bg:SetTint(r,g,b,a)
+    bg:SetClickable(false)
+    return bg
+end
+
+local function button(parent,x,y,width,text,fn)
+    return at(parent,T.StandardButton(fn,text,{width,48}),x,y)
+end
+
+local function visible(w,show)
+    if show then w:Show() else w:Hide() end
+end
+
+local function enabled(w,ok)
+    if ok then w:Enable() else w:Disable() end
+end
+
+local function seticon(image,id,size)
+    if image.ee_id == id then return end
+    local tex = id..".tex"
+    image:SetTexture(GetInventoryItemAtlas(tex),tex)
+    image:ScaleToSize(size,size)
+    image.ee_id = id
 end
 
 local Panel = Class(Screen,function(self, request, nearby)
     Screen._ctor(self,"EEExchangeScreen")
     self.nearby, self.page, self.query = nearby, 1, ""
     local root = self:AddChild(T.ScreenRoot())
-    root:AddChild(T.RectangleWindow(990,540)):SetScale(1)
-    local function label(x,y,size,s)
-        local t = root:AddChild(Text(CHATFONT,size,s,UICOLOURS.GOLD_SELECTED))
-        t:SetPosition(x,y)
-        return t
-    end
-    local function button(x,y,width,text,fn)
-        local b = root:AddChild(T.StandardButton(fn,text,{width,46}))
-        b:SetPosition(x,y)
-        return b
-    end
-    label(-347,208,36,"等价转换台")
-    self.balance = label(-55,208,28,"EMC …")
-    label(133,208,24,"搜索")
-    local box = root:AddChild(Image("images/global.xml","square.tex"))
-    box:SetSize(194,40)
-    box:SetTint(.06,.05,.04,.9)
-    box:SetPosition(272,208)
-    self.search = root:AddChild(TextEdit(CHATFONT,24,""))
+    root:AddChild(T.RectangleWindow(1030,608)):SetScale(1)
+    label(root,-365,251,38,"等价转换台")
+    self.progress = label(root,-93,249,23,"",JADE)
+    self.balance = label(root,214,251,33,"EMC …",CREAM)
+    button(root,426,251,98,"关闭",function() TheFrontEnd:PopScreen(self) end)
+    rect(root,0,214,933,2,.78,.62,.36,.6)
+
+    label(root,-433,176,23,"搜索")
+    rect(root,-240,176,308,40,.06,.05,.04,.9)
+    self.search = at(root,TextEdit(CHATFONT,24,""),-240,176)
     self.search:SetIdleTextColour(1,.92,.7,1)
     self.search:SetEditTextColour(1,1,1,1)
-    self.search:SetRegionSize(188,40)
+    self.search:SetRegionSize(298,40)
     self.search:SetTextLengthLimit(32)
-    self.search:SetPosition(272,208)
-    button(430,208,80,"关闭",function() TheFrontEnd:PopScreen(self) end)
-    label(-342,148,24,"材料 / 持有")
-    label(-135,148,24,"回收 / 兑换")
-    label(72,148,24,"学习或分解")
-    label(331,148,24,"兑换")
-    self.lines = {}
-    for i=1,5 do
-        local y = 100-(i-1)*55
-        local row = {name=label(-342,y,23,""),price=label(-135,y,23,"")}
-        local function action(op,n)
-            return function()
-                if row.id then request(op or (row.known and "sell" or "learn"),row.id,n) end
+    self.search:EnableRegionSizeLimit(true)
+    button(root,-32,176,86,"清空",function()
+        self.search:SetString("")
+        self.query, self.page = "",1
+        self:Refresh()
+    end)
+
+    self.cells = {}
+    for i=1,PAGE do
+        local x,y = -423 + ((i-1)%5)*96, 106 - math.floor((i-1)/5)*81
+        local b = at(root,ImageButton("images/hud.xml","inv_slot.tex"),x,y)
+        b:ForceImageSize(75,75)
+        b:SetFocusScale(1.05,1.05,1.05)
+        local cell = {button=b}
+        self.cells[i] = cell
+        cell.icon = at(b,Image(),0,2)
+        cell.icon:SetClickable(false)
+        cell.mark = rect(b,-23,24,10,10,.37,.96,.74,1)
+        cell.badge = rect(b,19,-21,34,22,.05,.04,.03,.91)
+        cell.count = label(b,19,-21,20,"",CREAM)
+        cell.ring = at(b,Image("images/hud.xml","slot_select.tex"),0,0)
+        cell.ring:ScaleToSize(80,80)
+        cell.ring:SetClickable(false)
+        b:SetOnClick(function()
+            if cell.index then
+                self.selected = cell.index
+                self:Details()
             end
-        end
-        row.first = button(13,y,114,"学习 1",action(nil,1))
-        row.sell = button(135,y,114,"分解 10",action("sell",10))
-        row.buy = button(270,y,110,"兑换 1",action("buy",1))
-        row.ten = button(392,y,110,"兑换 10",action("buy",10))
-        self.lines[i] = row
+        end)
     end
-    button(-180,-174,125,"上一页",function() self:Turn(-1) end)
-    self.pages = label(0,-174,23,"")
-    button(180,-174,125,"下一页",function() self:Turn(1) end)
-    self.note = label(0,-225,23,"正在同步…")
+    self.empty = label(root,-231,-48,27,"没有匹配的材料",CREAM)
+    self.prev = button(root,-395,-264,118,"上一页",function() self:Turn(-1) end)
+    self.pages = label(root,-231,-264,21,"")
+    self.next = button(root,-67,-264,118,"下一页",function() self:Turn(1) end)
+
+    rect(root,253,-10,430,411,.08,.06,.04,.55)
+    local d = at(root,Widget("exchange_details"),253,0)
+    self.details = d
+    self.preview = at(d,Image(),-138,124)
+    self.nameLabel = label(d,50,150,32,"",CREAM)
+    self.stock = label(d,50,104,23,"",JADE)
+    rect(d,0,53,364,1,.78,.62,.36,.55)
+    label(d,-98,24,22,"分解所得")
+    label(d,98,24,22,"兑换所需")
+    self.value = label(d,-98,-13,27,"",JADE)
+    self.price = label(d,98,-13,27,"",CREAM)
+    local function trade(op,n)
+        return function()
+            local row = catalog.rows[self.selected]
+            if row then request(op,row[1],n) end
+        end
+    end
+    self.learn = button(d,0,-95,246,"学习此物品",trade("learn",1))
+    self.hint = label(d,0,-157,21,"学习消耗 1 件，不返还能量")
+    self.sell = button(d,-98,-85,175,"分解 1 件",trade("sell",1))
+    self.sell10 = button(d,-98,-152,175,"分解 10 件",trade("sell",10))
+    self.buy = button(d,98,-85,175,"兑换 1 件",trade("buy",1))
+    self.buy10 = button(d,98,-152,175,"兑换 10 件",trade("buy",10))
+    self.note = label(root,253,-256,21,"正在同步…",CREAM)
     self:Refresh()
 end)
 
 function Panel:ApplyState(units,state,message)
+    self.units = units
     self.balance:SetString(string.format("%.1f EMC",units/5))
     self.note:SetString(message)
     self.data = {}
+    local learned = 0
     for sign,count in state:gmatch("([+-])(%d+)") do
-        self.data[#self.data+1] = {known=sign=="+",count=count}
+        self.data[#self.data+1] = {known=sign=="+",count=tonumber(count)}
+        if sign=="+" then learned = learned+1 end
     end
+    self.progress:SetString("已学习  "..learned.." / "..#catalog.rows)
     self:Refresh()
+end
+
+function Panel:Details()
+    for _,cell in ipairs(self.cells) do
+        visible(cell.ring,cell.index and cell.index==self.selected)
+    end
+    visible(self.details,self.selected)
+    if not self.selected then return end
+    local id,price = unpack(catalog.rows[self.selected])
+    local data = self.data[self.selected]
+    seticon(self.preview,id,108)
+    self.nameLabel:SetTruncatedString(title(id),270,nil,true)
+    self.stock:SetString((data.known and "已学习" or "未学习").."    持有 "..data.count)
+    self.value:SetString(string.format("%.1f EMC",price*.8))
+    self.price:SetString(price.." EMC")
+    visible(self.learn,not data.known)
+    visible(self.hint,not data.known)
+    enabled(self.learn,data.count>0)
+    for _,b in ipairs({self.sell,self.sell10,self.buy,self.buy10}) do
+        visible(b,data.known)
+    end
+    enabled(self.sell,data.count>=1)
+    enabled(self.sell10,data.count>=10)
+    enabled(self.buy,self.units>=price*5)
+    enabled(self.buy10,self.units>=price*50)
 end
 
 function Panel:Turn(step)
@@ -84,28 +182,35 @@ function Panel:Refresh()
         if self.data and self.data[i] and (title(v[1]):lower():find(self.query,1,true)
             or v[1]:find(self.query,1,true)) then list[#list+1] = i end
     end
-    self.total = math.max(1,math.ceil(#list/5))
-    self.pages:SetString(#list==0 and "暂无结果" or self.page.." / "..self.total)
-    for i,row in ipairs(self.lines) do
-        local index = list[(self.page-1)*5+i]
-        local entry = catalog.rows[index]
-        row.id = entry and entry[1]
-        for _,k in ipairs({"name","price","first","sell","buy","ten"}) do
-            if entry then row[k]:Show() else row[k]:Hide() end
-        end
-        if entry then
+    self.total = math.max(1,math.ceil(#list/PAGE))
+    self.page = math.min(self.page,self.total)
+    visible(self.prev,self.total>1)
+    visible(self.next,self.total>1)
+    visible(self.empty,self.data and #list==0)
+    self.pages:SetString(self.total>1 and self.page.." / "..self.total
+        or "绿色标记表示已学习     数字为持有量")
+    local keep,firstHeld
+    for i,cell in ipairs(self.cells) do
+        local index = list[(self.page-1)*PAGE+i]
+        cell.index = index
+        visible(cell.button,index)
+        if index then
+            local id = catalog.rows[index][1]
             local data = self.data[index]
-            row.known = data.known
-            row.name:SetString(title(row.id).." × "..data.count)
-            row.price:SetString(string.format("%.1f / %d",entry[2]*.8,entry[2]))
-            row.first:SetText(row.known and "分解 1" or "学习 1")
-            if not row.known then
-                row.sell:Hide()
-                row.buy:Hide()
-                row.ten:Hide()
+            if index==self.selected then keep=index end
+            if data.count>0 and not firstHeld then firstHeld=index end
+            seticon(cell.icon,id,55)
+            if cell.id~=id then
+                cell.button:SetHoverText(title(id))
+                cell.id=id
             end
+            visible(cell.mark,data.known)
+            visible(cell.badge,data.count>0)
+            cell.count:SetString(data.count>0 and (data.count>999 and "999+" or tostring(data.count)) or "")
         end
     end
+    self.selected = keep or firstHeld or self.cells[1].index
+    self:Details()
 end
 
 function Panel:OnUpdate(dt)
