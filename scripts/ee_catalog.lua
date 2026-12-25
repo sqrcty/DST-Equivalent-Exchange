@@ -1,8 +1,12 @@
 -- Stable prefab keys for saves. Each row: prefab, EMC, category, stack limit, optional icon.
+local function recipe(output,inputs)
+    return {output=output,inputs=inputs}
+end
+
 local rows = {
     {"cutgrass",1,"基础",40},
-    {"twigs",1,"基础",40},
-    {"log",2,"基础",20},
+    {"twigs",2,"基础",40},
+    {"log",4,"基础",20},
     {"pinecone",2,"基础",40},
     {"acorn",2,"基础",40},
     {"twiggy_nut",2,"基础",40},
@@ -87,7 +91,7 @@ local rows = {
     {"wormlight_lesser",16,"矿物魔法",10},
     {"wormlight",64,"矿物魔法",10},
     {"ghostflower",32,"矿物魔法",40},
-    {"petals",2,"种植",40},
+    {"petals",3,"种植",40},
     {"petals_evil",2,"种植",40},
     {"seeds",2,"种植",40},
     {"succulent_picked",4,"种植",40},
@@ -321,7 +325,7 @@ local rows = {
     {"wall_hay_item",1,"加工",20},
     {"wall_wood_item",1,"加工",20},
     {"wall_stone_item",1,"加工",20},
-    {"fence_item",1,"加工",20},
+    {"fence_item",recipe(6, {twigs=3, rope=1}),"加工",20},
     {"fence_gate_item",4,"加工",20},
     {"wall_moonrock_item",12,"加工",20},
     {"wall_ruins_item",64,"加工",20},
@@ -355,7 +359,7 @@ local rows = {
     {"steeringwheel_item",14,"加工",1},
     {"anchor_item",24,"加工",1},
     {"miniflare",8,"加工",1},
-    {"cannonball_rock_item",24,"加工",20},
+    {"cannonball_rock_item",recipe(4, {cutstone=2, gunpowder=1}),"加工",20},
     {"dug_trap_starfish",16,"加工",10},
     {"turf_archive",2,"地皮",20},
     {"turf_beard_rug",2,"地皮",20},
@@ -365,14 +369,14 @@ local rows = {
     {"turf_checkerfloor",2,"地皮",20},
     {"turf_cotl_brick",2,"地皮",20},
     {"turf_cotl_gold",2,"地皮",20},
-    {"turf_deciduous",1,"地皮",20},
+    {"turf_deciduous",recipe(4, {twigs=1, acorn=1}),"地皮",20},
     {"turf_desertdirt",2,"地皮",20},
-    {"turf_forest",1,"地皮",20},
+    {"turf_forest",recipe(4, {twigs=1, pinecone=1}),"地皮",20},
     {"turf_fungus",2,"地皮",20},
     {"turf_fungus_green",2,"地皮",20},
     {"turf_fungus_moon",2,"地皮",20},
     {"turf_fungus_red",2,"地皮",20},
-    {"turf_grass",1,"地皮",20},
+    {"turf_grass",recipe(4, {cutgrass=1, petals=1}),"地皮",20},
     {"turf_marsh",2,"地皮",20},
     {"turf_meteor",2,"地皮",20},
     {"turf_monkey_ground",2,"地皮",20},
@@ -532,7 +536,7 @@ local rows = {
     {"greenamulet",3072,"装备",1},
     {"greenstaff",3072,"装备",1},
     {"panflute",256,"装备",1},
-    {"trident",512,"装备",1},
+    {"trident",recipe(1, {gnarwail_horn=3, kelp=4, twigs=2}),"装备",1},
     {"saddle_basic",128,"装备",1},
     {"saddlehorn",42,"装备",1},
     {"brush",128,"装备",1},
@@ -585,13 +589,42 @@ local C = {rows=rows, prices={}, index={}, groups={"全部分类"}}
 local seen = {}
 for i,row in ipairs(rows) do
     local id,g = row[1],row[3]
-    assert(not C.index[id] and row[2]>0,id)
-    C.index[id], C.prices[id] = i,row[2]
+    assert(not C.index[id],id)
+    C.index[id] = i
     if not seen[g] then
         seen[g]=true
         C.groups[#C.groups+1]=g
     end
 end
+
+-- Round once per recipe. Division is exact: remove the remainder first.
+function C.roundUnit(total,output)
+    assert(total>=0 and total%1==0 and output>0 and output%1==0)
+    local remainder=total%output
+    return (total-remainder)/output + (2*remainder>=output and 1 or 0)
+end
+
+-- Resolve by prefab key so recipe inputs may occur later in the catalogue.
+local resolving={}
+local function resolve(id)
+    if C.prices[id] then return C.prices[id] end
+    assert(C.index[id] and not resolving[id],"Missing or circular EMC input: "..id)
+    resolving[id]=true
+    local row=rows[C.index[id]]
+    local value=row[2]
+    if type(value)=="table" then
+        local total=0
+        for ingredient,n in pairs(value.inputs) do
+            assert(n>0 and n%1==0,ingredient)
+            total=total+resolve(ingredient)*n
+        end
+        value=C.roundUnit(total,value.output)
+    end
+    assert(value>0 and value%1==0,id)
+    row[2],C.prices[id],resolving[id]=value,value,nil
+    return value
+end
+for _,row in ipairs(rows) do resolve(row[1]) end
 
 function C.allowed(row,equipment,boss)
     local g=row[3]
