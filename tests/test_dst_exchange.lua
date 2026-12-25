@@ -19,7 +19,7 @@ function SpawnPrefab(id,n)
         self.n=self.n-x
         return SpawnPrefab(id,x)
     end
-    return {prefab=id,components={inventoryitem={},stackable=stack},
+    return {prefab=id,components={inventoryitem={IsWet=function(c) return c.wet end},stackable=stack},
         HasTag=function() return false end, IsValid=function(self) return not self.dead end,
         Remove=function(self) assert(not self.dead) self.dead=true end}
 end
@@ -263,7 +263,7 @@ UICOLOURS={}
 KEY_F6=6
 function GetModConfigData(k) if k=="sell_percent" then return 50 end return "KEY_F6" end
 function Ingredient(id,n) return {id,n} end
-function AddRecipe2(id,ingredients,tech) assert((id=="ee_table" and tech==2 and #ingredients==4) or (id=="ee_stone" and tech==3 and #ingredients==5)) end
+function AddRecipe2(id,ingredients,tech) assert((id=="ee_table" and tech==2 and #ingredients==4) or (id=="ee_condenser" and tech==3 and #ingredients==4) or (id=="ee_stone" and tech==3 and #ingredients==5)) end
 local hook,key,client,server,active,clock,inrange
 function AddPlayerPostInit(fn) hook=fn end
 client={}
@@ -274,7 +274,7 @@ GetClientModRPC=GetModRPC
 function GetTime() return clock end
 TheNet={IsDedicated=function() return false end}
 TheWorld={ismastersim=true}
-TheSim={FindEntities=function() return inrange and {1} or {} end}
+TheSim={FindEntities=function(_,x,y,z,r,tags) if tags[1]=="ee_condenser" then return {} end return inrange and {1} or {} end}
 TheInput={AddKeyDownHandler=function(_,k,fn) assert(k==6) key=fn end}
 TheFrontEnd={GetActiveScreen=function() return active end,
     PushScreen=function(_,panel) active=panel end,
@@ -542,3 +542,127 @@ assert(not more.dead and account.units==2300)
 active:OnUpdate(.1)
 assert(active==ThePlayer.HUD)
 print("PASS: stone modes, eligibility, split stacks, failed spawn, changed drops, expiry, overflow, replay and unequip")
+
+-- Exercise the real prefab save hooks and UI/RPC route with a simulated world.
+package.loaded.prefabutil={}
+function Prefab(id,fn) return fn end
+function MakePlacer() end
+function Asset() end
+function MakeObstaclePhysics() end
+ACTIONS={HAMMER=1}
+function CreateEntity()
+    local inst={entity=widget(),AnimState=widget(),components={},Transform=ThePlayer.Transform}
+    function inst:IsValid() return not self.dead end
+    function inst:Remove() self.dead=true end
+    function inst:IsAsleep() return self.asleep end
+    function inst:AddTag() end
+    function inst:AddComponent(id)
+        self.components[id]=widget()
+        self.components[id].SetOnFinishCallback=function(_,fn) self.hit=fn end
+    end
+    function inst:DoPeriodicTask(interval,fn,delay)
+        assert(interval==10 and delay==10)
+        self.step=fn
+        return widget()
+    end
+    return inst
+end
+local createBox=require("prefabs/ee_condenser")
+local Box=require("ee_condenser_rules")
+local machine=createBox()
+local b=machine.ee_box
+AllPlayers={ThePlayer}
+local nearBox=true
+function ThePlayer:GetDistanceSqToInst() return 1 end
+function TheSim:FindEntities(x,y,z,r,tags)
+    return nearBox and tags[1]=="ee_condenser" and {machine} or {}
+end
+account.sellPercent=80
+account.known.twigs=true
+inv[1]=spawn("log",10)
+key()
+assert(active.name=="EEBoxScreen" and active.access=="未认领" and not b.owner)
+active.materials[2].button.click()
+active.set.click()
+assert(b.target=="twigs" and b.owner==ThePlayer.userid)
+for i=1,50 do machine:step() end
+assert(Box.empty(b))
+active.materials[3].button.click()
+inv[1].components.inventoryitem.wet=true
+active.ten.click()
+assert(not b.slots[1] and inv[1].components.stackable.n==10)
+inv[1].components.inventoryitem.wet=false
+active.ten.click()
+assert(b.slots[1].n==10 and not inv[1])
+Box.act(b,other,"take","log",1)
+Box.act(b,other,"target","log")
+Box.act(b,ThePlayer,"target","log")
+Box.act(b,ThePlayer,"put","twigs",1)
+assert(b.target=="twigs" and b.slots[1].n==10 and not b.slots[2])
+machine:hit(ThePlayer)
+assert(not machine.dead)
+b.slots[5]={id="twigs",n=40}
+b.slots[6]={id="twigs",n=40}
+for i=1,3 do machine:step() end
+assert(b.slots[1].n==10 and b.units==0)
+b.slots[5],b.slots[6]=nil,nil
+AllPlayers={}
+machine:step()
+AllPlayers={ThePlayer}
+machine.asleep=true
+machine:step()
+machine.asleep=false
+machine:OnEntitySleep()
+assert(not machine.ee_task)
+machine:OnEntityWake()
+active.pause.click()
+machine:step()
+assert(b.slots[1].n==10 and b.paused)
+active.pause.click()
+machine:step()
+assert(b.slots[1].n==9 and b.slots[5].n==1 and b.units==88)
+local saved={}
+machine:OnSave(saved)
+machine=createBox()
+machine:OnLoad(saved)
+b=machine.ee_box
+assert(b.slots[1].n==9 and b.slots[5].n==1 and b.units==88 and b.target=="twigs" and b.owner==ThePlayer.userid)
+for i=1,13 do machine:step() end
+assert(not b.slots[1] and b.slots[5].n==14 and b.units==80)
+local before=account.units
+Box.act(b,other,"drain")
+assert(b.units==80)
+active.drain.click()
+active.drain.click()
+assert(account.units==before+80 and b.units==0)
+inv.full=true
+active.slots[5].button.click()
+assert(b.slots[5].n==14)
+inv.full=false
+nearBox=false
+active.slots[5].button.click()
+assert(b.slots[5].n==14)
+nearBox=true
+active.slots[5].button.click()
+assert(inv[1].prefab=="twigs" and inv[1].components.stackable.n==14 and Box.empty(b))
+machine:hit(other)
+assert(not machine.dead)
+machine:hit(ThePlayer)
+assert(machine.dead)
+nearBox=false
+active:OnUpdate(.6)
+assert(active==ThePlayer.HUD)
+print("PASS: condenser UI, RPC, owner, full output, sleep, pause, save/load, 10 logs -> 14 twigs + 80 cents, transfer and hammer")
+local storage=Box.new()
+storage.owner,storage.target=ThePlayer.userid,"twigs"
+storage.units=Box.cap
+storage.slots[1]={id="log",n=2}
+Box.tick(storage,account)
+assert(storage.units==Box.cap-200 and storage.slots[1].n==2 and storage.slots[5].n==1)
+account.units=require("ee_money").max
+Box.act(storage,ThePlayer,"drain")
+assert(storage.units==Box.cap-200)
+account.known.twigs=nil
+Box.tick(storage,account)
+assert(storage.units==Box.cap-200 and storage.slots[5].n==1)
+print("PASS: wet inputs, storage priority, account overflow and disabled target")

@@ -1,6 +1,6 @@
 local G = GLOBAL
-PrefabFiles = {"ee_table","ee_stone"}
-local ns = "dst_survival_exchange_v50"
+PrefabFiles = {"ee_table","ee_stone","ee_condenser"}
+local ns = "dst_survival_exchange_v60"
 local key = GetModConfigData("key") or "KEY_F6"
 local strings = G.STRINGS
 strings.NAMES.EE_TABLE = "等价转换台"
@@ -19,6 +19,14 @@ AddRecipe2("ee_stone", {
     G.Ingredient("goldnugget",10), G.Ingredient("livinglog",2)
 }, G.TECH.MAGIC_TWO, {image="redgem.tex"}, {"MAGIC","TOOLS"})
 
+strings.NAMES.EE_CONDENSER="物质凝聚箱"
+strings.RECIPE_DESC.EE_CONDENSER="定时回收原料，凝聚已学习的物品。"
+strings.CHARACTERS.GENERIC.DESCRIBE.EE_CONDENSER="靠近按 "..key:sub(5).." 设置目标和投入原料。"
+AddRecipe2("ee_condenser",{
+    G.Ingredient("boards",4),G.Ingredient("cutstone",4),
+    G.Ingredient("goldnugget",8),G.Ingredient("purplegem",2)
+},G.TECH.MAGIC_TWO,{placer="ee_condenser_placer",image="treasurechest.tex",no_deconstruction=true},{"MAGIC","CONTAINERS"})
+
 local stone=G.require("ee_stone_rules")
 local catalog = G.require("ee_catalog")
 local pricedWorld
@@ -35,6 +43,8 @@ local function ensurePrices()
     for _,id in G.ipairs(report.unresolved) do G.print("[EMC] missing cost or ingredient",id) end
 end
 
+local Box=G.require("ee_condenser_rules")
+Box.ensurePrices=ensurePrices
 local money = G.require("ee_money")
 local sellPercent = money.rate(GetModConfigData("sell_percent"))
 local equipment = GetModConfigData("equipment") == true
@@ -60,15 +70,52 @@ local function holding(inv)
     return item and item.prefab=="ee_stone"
 end
 
-AddModRPCHandler(ns,"request",function(player,op,id,n)
+local function closestBox(player)
+    local x,y,z=player.Transform:GetWorldPosition()
+    local best,dist=nil,17
+    for _,obj in G.ipairs(G.TheSim:FindEntities(x,y,z,4,{"ee_condenser"},{"INLIMBO"})) do
+        local d=player:GetDistanceSqToInst(obj)
+        if d<dist then best,dist=obj,d end
+    end
+    if best then
+        for _,obj in G.ipairs(G.TheSim:FindEntities(x,y,z,4,{"ee_station"},{"INLIMBO"})) do
+            if player:GetDistanceSqToInst(obj)<dist then return end
+        end
+    end
+    return best
+end
+
+AddModRPCHandler(ns,"request",function(player,op,id,n,action,x,z)
     if not player or not player.userid or not player:IsValid() or player:HasTag("playerghost")
         or player:HasTag("INLIMBO") then return end
-    if op=="stone" then
+    local box
+    if op=="box" then
+        if G.type(x)~="number" or G.type(z)~="number" or G.type(id)~="string" or G.type(n)~="number" then return end
+        box=closestBox(player)
+        if not box or not box.ee_box then return end
+        local bx,_,bz=box.Transform:GetWorldPosition()
+        if not ((x-bx)^2+(z-bz)^2<.01) then return end
+    elseif op=="stone" then
         if not holding(player.components.inventory) or G.type(id)~="number" or G.type(n)~="number" then return end
     elseif not nearby(player) then return end
     local account = player.components.ee_account
     if not account or not player.components.inventory or player.components.health:IsDead() then return end
     local now = G.GetTime()
+    if box then
+        local poll=action=="view"
+        local timer=poll and "nextBoxView" or "nexttime"
+        if account[timer] and now<account[timer] then return end
+        account[timer]=now+(poll and .5 or .12)
+        ensurePrices()
+        local msg=""
+        if not poll then
+            if player.sg and player.sg:HasStateTag("busy") then msg="请等动作结束后再试"
+            else msg=Box.act(box.ee_box,player,action,id,n) end
+        end
+        SendModRPCToClient(GetClientModRPC(ns,"box"),player.userid,x,z,msg,
+            Box.snapshot(box.ee_box,player,box:OwnerAccount()))
+        return
+    end
     if account.nexttime and now < account.nexttime then
         if op=="stone" then
             SendModRPCToClient(GetClientModRPC(ns,"stone"),player.userid,id,"操作太快，请刷新",0,"",money.display(account.units))
@@ -101,6 +148,13 @@ AddModRPCHandler(ns,"request",function(player,op,id,n)
     SendModRPCToClient(GetClientModRPC(ns,"state"), player.userid, money.encode(units),state,message,account.sellPercent)
 end)
 
+AddClientModRPCHandler(ns,"box",function(x,z,...)
+    local screen=G.TheFrontEnd:GetActiveScreen()
+    if screen and screen.name=="EEBoxScreen" and (screen.x-x)^2+(screen.z-z)^2<.01 then
+        screen:Result(...)
+    end
+end)
+
 AddClientModRPCHandler(ns,"stone",function(mode,message,token,list,balance)
     local screen=G.TheFrontEnd:GetActiveScreen()
     if screen and screen.name=="EEStoneScreen" then screen:Result(mode,message,token,list,balance) end
@@ -120,6 +174,7 @@ end)
 
 if not G.TheNet:IsDedicated() then
     local Panel = G.require("screens/ee_exchange")
+    local BoxPanel=G.require("screens/ee_condenser")
     local StonePanel=G.require("screens/ee_stone")
     local function equipped(player)
         return player and player:IsValid() and not player:HasTag("playerghost")
@@ -135,6 +190,20 @@ if not G.TheNet:IsDedicated() then
             local panel=StonePanel(request,equipped)
             G.TheFrontEnd:PushScreen(panel)
             panel:Preview()
+            return
+        end
+        local box=closestBox(player)
+        if box then
+            local x,_,z=box.Transform:GetWorldPosition()
+            local function send(action,id,n)
+                SendModRPCToServer(GetModRPC(ns,"request"),"box",id or "",n or 1,action,x,z)
+            end
+            local function valid()
+                return player:IsValid() and not player:HasTag("playerghost") and box:IsValid()
+                    and closestBox(player)==box
+            end
+            G.TheFrontEnd:PushScreen(BoxPanel(send,valid,x,z))
+            send("view")
             return
         end
         if not nearby(player) then return end

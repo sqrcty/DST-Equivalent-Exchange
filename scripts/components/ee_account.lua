@@ -73,6 +73,38 @@ local function scan(inv,name,percent)
     return counts,items,quotes
 end
 
+-- The condenser stores counts only for plain, dry, stackable materials.
+function Account:DepositMaterial(id,n)
+    local inv=self.inst.components.inventory
+    local _,items=scan(inv,id,self.sellPercent)
+    local candidates,total={},0
+    for _,item in ipairs(items) do
+        local c=item.components
+        if c.stackable and not c.container and not c.perishable and not c.fueled
+            and not c.finiteuses and not c.armor and not c.inventoryitem:IsWet()
+            and not item:HasTag("smolder") then
+            candidates[#candidates+1]=item
+            total=total+sizeOf(item)
+        end
+    end
+    if total<n then return 0 end
+    local removed=0
+    for _,item in ipairs(candidates) do
+        if removed>=n then break end
+        if item:IsValid() and inv:GetItemSlot(item) and eligible(item) then
+            local need=n-removed
+            local part
+            if sizeOf(item)<=need then part=inv:RemoveItem(item,true)
+            else part=item.components.stackable:Get(need) end
+            if part then
+                removed=removed+sizeOf(part)
+                part:Remove()
+            end
+        end
+    end
+    return removed
+end
+
 function Account:Snapshot()
     local counts,_,quotes=scan(self.inst.components.inventory,nil,self.sellPercent)
     local flags,stock,bits={},{},0
