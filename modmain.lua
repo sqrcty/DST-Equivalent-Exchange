@@ -1,6 +1,6 @@
 local G = GLOBAL
 PrefabFiles = {"ee_table"}
-local ns = "dst_survival_exchange_v1"
+local ns = "dst_survival_exchange_v3"
 local key = GetModConfigData("key") or "KEY_F6"
 local strings = G.STRINGS
 strings.NAMES.EE_TABLE = "等价转换台"
@@ -11,8 +11,14 @@ AddRecipe2("ee_table", {
     G.Ingredient("goldnugget", 6), G.Ingredient("purplegem", 1)
 }, G.TECH.SCIENCE_TWO, {placer="ee_table_placer",image="researchlab.tex"}, {"PROTOTYPERS","MAGIC"})
 
+local equipment = GetModConfigData("equipment") == true
+local boss = GetModConfigData("boss") == true
 AddPlayerPostInit(function(player)
-    if G.TheWorld.ismastersim then player:AddComponent("ee_account") end
+    if G.TheWorld.ismastersim then
+        player:AddComponent("ee_account")
+        local account = player.components.ee_account
+        account.equipment, account.boss = equipment, boss
+    end
 end)
 
 local function nearby(player)

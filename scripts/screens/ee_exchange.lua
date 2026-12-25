@@ -46,7 +46,7 @@ end
 
 local function seticon(image,id,size)
     if image.ee_id == id then return end
-    local tex = id..".tex"
+    local tex = (catalog.rows[catalog.index[id]][5] or id)..".tex"
     image:SetTexture(GetInventoryItemAtlas(tex),tex)
     image:ScaleToSize(size,size)
     image.ee_id = id
@@ -83,7 +83,7 @@ local Panel = Class(Screen,function(self, request, nearby)
     self.search:EnableRegionSizeLimit(true)
     button(root,-32,176,86,"清空",function()
         self.search:SetString("")
-        self.query, self.page = "",1
+        self.query, self.page, self.group, self.filter = "",1,1,1
         self:Refresh()
     end)
 
@@ -110,10 +110,21 @@ local Panel = Class(Screen,function(self, request, nearby)
             end
         end)
     end
-    self.empty = label(root,-231,-48,27,"没有匹配的材料",CREAM)
-    self.prev = button(root,-395,-264,118,"上一页",function() self:Turn(-1) end)
-    self.pages = label(root,-231,-264,21,"")
-    self.next = button(root,-67,-264,118,"下一页",function() self:Turn(1) end)
+    self.empty = label(root,-231,-48,27,"没有匹配的物品",CREAM)
+    self.group,self.filter=1,1
+    self.groupButton=button(root,-406,-264,126,"全部分类",function()
+        self.group=self.group%#self.groups+1
+        self.page=1
+        self:Refresh()
+    end)
+    self.filterButton=button(root,-280,-264,116,"全部状态",function()
+        self.filter=self.filter%4+1
+        self.page=1
+        self:Refresh()
+    end)
+    self.prev = button(root,-177,-264,74,"上页",function() self:Turn(-1) end)
+    self.pages = label(root,-100,-264,21,"")
+    self.next = button(root,-24,-264,74,"下页",function() self:Turn(1) end)
 
     rect(root,253,-10,430,411,.08,.06,.04,.55)
     local d = at(root,Widget("exchange_details"),253,0)
@@ -122,7 +133,7 @@ local Panel = Class(Screen,function(self, request, nearby)
     self.nameLabel = label(d,50,150,32,"",CREAM)
     self.stock = label(d,50,104,23,"",JADE)
     rect(d,0,53,364,1,.78,.62,.36,.55)
-    label(d,-98,24,22,"分解所得")
+    label(d,-98,24,22,"首件回收")
     label(d,98,24,22,"兑换所需")
     self.value = label(d,-98,-13,27,"",JADE)
     self.price = label(d,98,-13,27,"",CREAM)
@@ -146,13 +157,10 @@ function Panel:ApplyState(units,state,message)
     self.units = units
     self.balance:SetString(string.format("%.1f EMC",units/5))
     self.note:SetString(message)
-    self.data = {}
-    local learned = 0
-    for sign,count in state:gmatch("([+-])(%d+)") do
-        self.data[#self.data+1] = {known=sign=="+",count=tonumber(count)}
-        if sign=="+" then learned = learned+1 end
-    end
-    self.progress:SetString("已学习  "..learned.." / "..#catalog.rows)
+    local data,learned,total=catalog.unpackState(state)
+    if not data then self.note:SetString("请检查客户端和服务器版本") return end
+    self.data=data
+    self.progress:SetString("已学习  "..learned.." / "..total)
     self:Refresh()
 end
 
@@ -162,12 +170,12 @@ function Panel:Details()
     end
     visible(self.details,self.selected)
     if not self.selected then return end
-    local id,price = unpack(catalog.rows[self.selected])
+    local id,price,group,limit = unpack(catalog.rows[self.selected])
     local data = self.data[self.selected]
     seticon(self.preview,id,108)
     self.nameLabel:SetTruncatedString(title(id),270,nil,true)
     self.stock:SetString((data.known and "已学习" or "未学习").."    持有 "..data.count)
-    self.value:SetString(string.format("%.1f EMC",price*.8))
+    self.value:SetString(string.format("%.1f EMC",(data.quote or price*4)/5))
     self.price:SetString(price.." EMC")
     visible(self.learn,not data.known)
     visible(self.hint,not data.known)
@@ -176,6 +184,8 @@ function Panel:Details()
         visible(b,data.known)
     end
     enabled(self.sell,data.count>=1)
+    visible(self.sell10,data.known and limit>=10)
+    visible(self.buy10,data.known and limit>=10)
     enabled(self.sell10,data.count>=10)
     enabled(self.buy,self.units>=price*5)
     enabled(self.buy10,self.units>=price*50)
@@ -187,18 +197,30 @@ function Panel:Turn(step)
 end
 
 function Panel:Refresh()
-    local list = {}
+    local list,available = {},{}
+    local group=self.groups and self.groups[self.group] or "全部分类"
+    local filters={"全部状态","已学习","未学习","已持有"}
     for i,v in ipairs(catalog.rows) do
-        if self.data and self.data[i] and (title(v[1]):lower():find(self.query,1,true)
+        local d=self.data and self.data[i]
+        if d then available[v[3]]=true end
+        if d and (self.group==1 or v[3]==group)
+            and (self.filter==1 or self.filter==2 and d.known or self.filter==3 and not d.known
+                 or self.filter==4 and d.count>0)
+            and (title(v[1]):lower():find(self.query,1,true)
             or v[1]:find(self.query,1,true)) then list[#list+1] = i end
     end
+    self.groups={"全部分类"}
+    for _,g in ipairs(catalog.groups) do
+        if available[g] then self.groups[#self.groups+1]=g end
+    end
+    self.groupButton:SetText(group)
+    self.filterButton:SetText(filters[self.filter])
     self.total = math.max(1,math.ceil(#list/PAGE))
     self.page = math.min(self.page,self.total)
     visible(self.prev,self.total>1)
     visible(self.next,self.total>1)
     visible(self.empty,self.data and #list==0)
-    self.pages:SetString(self.total>1 and self.page.." / "..self.total
-        or "绿色标记表示已学习     数字为持有量")
+    self.pages:SetString(self.page.." / "..self.total)
     local keep,firstHeld
     for i,cell in ipairs(self.cells) do
         local index = list[(self.page-1)*PAGE+i]
