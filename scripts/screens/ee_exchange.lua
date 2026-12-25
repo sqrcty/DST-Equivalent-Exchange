@@ -89,19 +89,19 @@ local Panel = Class(Screen,function(self, request, nearby)
 
     self.cells = {}
     for i=1,PAGE do
-        local x,y = -423 + ((i-1)%5)*96, 106 - math.floor((i-1)/5)*81
+        local x,y = -423 + ((i-1)%5)*96, 104 - math.floor((i-1)/5)*74
         local b = at(root,ImageButton("images/hud.xml","inv_slot.tex"),x,y)
-        b:ForceImageSize(75,75)
+        b:ForceImageSize(66,66)
         b:SetFocusScale(1.05,1.05,1.05)
         local cell = {button=b}
         self.cells[i] = cell
         cell.icon = at(b,Image(),0,2)
         cell.icon:SetClickable(false)
-        cell.mark = rect(b,-23,24,10,10,.37,.96,.74,1)
-        cell.badge = rect(b,19,-21,34,22,.05,.04,.03,.91)
-        cell.count = label(b,19,-21,20,"",CREAM)
+        cell.mark = rect(b,-21,21,10,10,.37,.96,.74,1)
+        cell.badge = rect(b,14,-19,34,22,.05,.04,.03,.91)
+        cell.count = label(b,14,-19,20,"",CREAM)
         cell.ring = at(b,Image("images/hud.xml","slot_select.tex"),0,0)
-        cell.ring:ScaleToSize(80,80)
+        cell.ring:ScaleToSize(70,70)
         cell.ring:SetClickable(false)
         b:SetOnClick(function()
             if cell.index then
@@ -125,6 +125,10 @@ local Panel = Class(Screen,function(self, request, nearby)
     self.prev = button(root,-177,-264,74,"上页",function() self:Turn(-1) end)
     self.pages = label(root,-100,-264,21,"")
     self.next = button(root,-24,-264,74,"下页",function() self:Turn(1) end)
+
+    for _,btn in ipairs({self.groupButton,self.filterButton,self.prev,self.next}) do
+        btn:SetFocusScale(1.03,1.03,1.03)
+    end
 
     rect(root,253,-10,430,411,.08,.06,.04,.55)
     local d = at(root,Widget("exchange_details"),253,0)
