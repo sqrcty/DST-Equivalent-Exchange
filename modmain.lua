@@ -1,22 +1,25 @@
 local G = GLOBAL
 PrefabFiles = {"ee_table"}
-local ns = "dst_survival_exchange_v3"
+local ns = "dst_survival_exchange_v31"
 local key = GetModConfigData("key") or "KEY_F6"
 local strings = G.STRINGS
 strings.NAMES.EE_TABLE = "等价转换台"
-strings.RECIPE_DESC.EE_TABLE = "靠近按 "..key:sub(5).."，以八成价值回收材料。"
+strings.RECIPE_DESC.EE_TABLE = "靠近按 "..key:sub(5).."，按设定比例回收物品。"
 strings.CHARACTERS.GENERIC.DESCRIBE.EE_TABLE = "靠近按 "..key:sub(5).." 打开转换台。"
 AddRecipe2("ee_table", {
     G.Ingredient("boards", 4), G.Ingredient("cutstone", 4),
     G.Ingredient("goldnugget", 6), G.Ingredient("purplegem", 1)
 }, G.TECH.SCIENCE_TWO, {placer="ee_table_placer",image="researchlab.tex"}, {"PROTOTYPERS","MAGIC"})
 
+local money = G.require("ee_money")
+local sellPercent = money.rate(GetModConfigData("sell_percent"))
 local equipment = GetModConfigData("equipment") == true
 local boss = GetModConfigData("boss") == true
 AddPlayerPostInit(function(player)
     if G.TheWorld.ismastersim then
         player:AddComponent("ee_account")
         local account = player.components.ee_account
+        account.sellPercent = sellPercent
         account.equipment, account.boss = equipment, boss
     end
 end)
@@ -44,13 +47,13 @@ AddModRPCHandler(ns,"request",function(player,op,id,n)
         end
     end
     local units, state = account:Snapshot()
-    SendModRPCToClient(GetClientModRPC(ns,"state"), player.userid, units,state,message)
+    SendModRPCToClient(GetClientModRPC(ns,"state"), player.userid, money.encode(units),state,message,account.sellPercent)
 end)
 
-AddClientModRPCHandler(ns,"state",function(units,state,message)
+AddClientModRPCHandler(ns,"state",function(units,state,message,percent)
     local screen = G.TheFrontEnd:GetActiveScreen()
     if screen and screen.name == "EEExchangeScreen" then
-        screen:ApplyState(units,state,message)
+        screen:ApplyState(G.tonumber(units),state,message,percent)
     end
 end)
 

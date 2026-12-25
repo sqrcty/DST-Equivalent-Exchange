@@ -1,17 +1,21 @@
+local money = require("ee_money")
 local catalog = require("ee_catalog")
 local Account = Class(function(self, inst)
     self.inst = inst
     self.units = 0
+    self.sellPercent = money.default
     self.known = {}
 end)
 
 function Account:OnSave()
-    return {units=self.units, known=self.known}
+    return {cents=money.encode(self.units), known=self.known}
 end
 
 function Account:OnLoad(data)
     if data then
-        self.units = math.max(0, math.floor(data.units or 0))
+        -- Legacy saves used fifths of an EMC; convert only on first load.
+        local cents=tonumber(data.cents) or (tonumber(data.units) or 0)*20
+        self.units = math.max(0, math.floor(cents))
         self.known = data.known or {}
     end
 end
@@ -33,7 +37,7 @@ local function sizeOf(item)
 end
 
 local conditionKeys={"perishable","finiteuses","armor","fueled"}
-local function quote(item)
+local function quote(item,percent)
     local fraction=1
     for _,key in ipairs(conditionKeys) do
         local component=item.components[key]
@@ -41,17 +45,17 @@ local function quote(item)
             fraction=math.min(fraction,component:GetPercent() or 0)
         end
     end
-    return math.floor(catalog.prices[item.prefab]*4*math.max(0,fraction))
+    return money.sell(catalog.prices[item.prefab],percent,fraction)
 end
 
-local function scan(inv,name)
+local function scan(inv,name,percent)
     local counts,items,quotes={},{},{}
     for i=1,inv:GetNumSlots() do
         local item=inv:GetItemInSlot(i)
         if item and eligible(item) then
             local id=item.prefab
             counts[id]=(counts[id] or 0)+sizeOf(item)
-            quotes[id]=quotes[id] or quote(item)
+            quotes[id]=quotes[id] or quote(item,percent)
             if name==id then items[#items+1]=item end
         end
     end
@@ -59,7 +63,7 @@ local function scan(inv,name)
 end
 
 function Account:Snapshot()
-    local counts,_,quotes=scan(self.inst.components.inventory)
+    local counts,_,quotes=scan(self.inst.components.inventory,nil,self.sellPercent)
     local flags,stock,bits={},{},0
     for i,row in ipairs(catalog.rows) do
         local id=row[1]
@@ -92,7 +96,7 @@ function Account:Trade(op, name, n)
     end
 
     if op == "buy" then
-        local cost = price * 5 * n
+        local cost = money.buy(price,n)
         if self.units < cost then return "能量不足" end
         local item = SpawnPrefab(name)
         if not item then return "物品不可用" end
@@ -108,23 +112,27 @@ function Account:Trade(op, name, n)
         return "已兑换 × "..n
     end
 
-    local counts, items = scan(inv, name)
+    local percent = self.sellPercent
+    local counts, items = scan(inv, name,percent)
     if (counts[name] or 0) < n then return "主物品栏中数量不足" end
     local removed,credit = 0,0
     if op=="sell" then
-        local need=n
+        local need,expected=n,0
         for _,item in ipairs(items) do
-            if quote(item)==0 then return "剩余价值太低，未分解" end
+            local value=quote(item,percent)
+            if value==0 then return "剩余价值太低，未分解" end
+            expected=expected+value*math.min(need,sizeOf(item))
             need=need-sizeOf(item)
             if need<=0 then break end
         end
+        if self.units>money.max-expected then return "余额已达上限，未分解" end
     end
     for _, item in ipairs(items) do
         if removed == n then break end
         if item:IsValid() and inv:GetItemSlot(item) and eligible(item) then
             local stack = item.components.stackable
             local size = sizeOf(item)
-            local value = quote(item)
+            local value = quote(item,percent)
             local take = math.min(size, n - removed)
             local part
             if take == size then part = inv:RemoveItem(item, true)
@@ -142,7 +150,7 @@ function Account:Trade(op, name, n)
         return "已学习，消耗 1 件"
     end
     self.units = self.units + credit
-    return string.format("已分解 × %d，获得 %.1f EMC",removed,credit/5)
+    return string.format("已分解 × %d，获得 %s",removed,money.display(credit))
 end
 
 return Account
