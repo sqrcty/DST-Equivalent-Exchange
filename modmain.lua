@@ -1,6 +1,6 @@
 local G = GLOBAL
 PrefabFiles = {"ee_table"}
-local ns = "dst_survival_exchange_v31"
+local ns = "dst_survival_exchange_v40"
 local key = GetModConfigData("key") or "KEY_F6"
 local strings = G.STRINGS
 strings.NAMES.EE_TABLE = "等价转换台"
@@ -10,6 +10,21 @@ AddRecipe2("ee_table", {
     G.Ingredient("boards", 4), G.Ingredient("cutstone", 4),
     G.Ingredient("goldnugget", 6), G.Ingredient("purplegem", 1)
 }, G.TECH.SCIENCE_TWO, {placer="ee_table_placer",image="researchlab.tex"}, {"PROTOTYPERS","MAGIC"})
+
+local catalog = G.require("ee_catalog")
+local pricedWorld
+local function ensurePrices()
+    -- First use is after recipe registration and other mods' init hooks.
+    if pricedWorld==G.TheWorld and catalog.priceChunks then return end
+    local report=catalog.rebuild(G.AllRecipes,G.IsSpecialEventActive)
+    pricedWorld=G.TheWorld
+    G.print("[EMC] default recipes",report.calculated,"cycles",#report.cycles,"unresolved",#report.unresolved)
+    for id,extra in G.pairs(report.surplus) do
+        G.print("[EMC] rounding surplus at 100% per batch",id,extra)
+    end
+    for _,group in G.ipairs(report.cycles) do G.print("[EMC] cycle",group) end
+    for _,id in G.ipairs(report.unresolved) do G.print("[EMC] missing cost or ingredient",id) end
+end
 
 local money = G.require("ee_money")
 local sellPercent = money.rate(GetModConfigData("sell_percent"))
@@ -38,8 +53,13 @@ AddModRPCHandler(ns,"request",function(player,op,id,n)
     local now = G.GetTime()
     if account.nexttime and now < account.nexttime then return end
     account.nexttime = now + .12
+    ensurePrices()
     local message = "只读取主物品栏，学习消耗 1 件"
-    if op ~= "open" then
+    if op == "open" then
+        for i,chunk in G.ipairs(catalog.priceChunks) do
+            SendModRPCToClient(GetClientModRPC(ns,"prices"),player.userid,i,#catalog.priceChunks,chunk)
+        end
+    else
         if player.sg and player.sg:HasStateTag("busy") then
             message = "请等动作结束后再试"
         else
@@ -48,6 +68,11 @@ AddModRPCHandler(ns,"request",function(player,op,id,n)
     end
     local units, state = account:Snapshot()
     SendModRPCToClient(GetClientModRPC(ns,"state"), player.userid, money.encode(units),state,message,account.sellPercent)
+end)
+
+AddClientModRPCHandler(ns,"prices",function(i,count,chunk)
+    local screen=G.TheFrontEnd:GetActiveScreen()
+    if screen and screen.name=="EEExchangeScreen" then screen:ReceivePrices(i,count,chunk) end
 end)
 
 AddClientModRPCHandler(ns,"state",function(units,state,message,percent)

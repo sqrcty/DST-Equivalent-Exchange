@@ -1,8 +1,5 @@
--- Stable prefab keys for saves. Each row: prefab, EMC, category, stack limit, optional icon.
-local function recipe(output,inputs)
-    return {output=output,inputs=inputs}
-end
-
+-- Base and fallback prices. Runtime row[2] and prices are rebuilt together.
+local pricing = require("ee_pricing")
 local rows = {
     {"cutgrass",1,"基础",40},
     {"twigs",2,"基础",40},
@@ -325,7 +322,7 @@ local rows = {
     {"wall_hay_item",1,"加工",20},
     {"wall_wood_item",1,"加工",20},
     {"wall_stone_item",1,"加工",20},
-    {"fence_item",recipe(6, {twigs=3, rope=1}),"加工",20},
+    {"fence_item",1,"加工",20},
     {"fence_gate_item",4,"加工",20},
     {"wall_moonrock_item",12,"加工",20},
     {"wall_ruins_item",64,"加工",20},
@@ -359,7 +356,7 @@ local rows = {
     {"steeringwheel_item",14,"加工",1},
     {"anchor_item",24,"加工",1},
     {"miniflare",8,"加工",1},
-    {"cannonball_rock_item",recipe(4, {cutstone=2, gunpowder=1}),"加工",20},
+    {"cannonball_rock_item",6,"加工",20},
     {"dug_trap_starfish",16,"加工",10},
     {"turf_archive",2,"地皮",20},
     {"turf_beard_rug",2,"地皮",20},
@@ -369,14 +366,14 @@ local rows = {
     {"turf_checkerfloor",2,"地皮",20},
     {"turf_cotl_brick",2,"地皮",20},
     {"turf_cotl_gold",2,"地皮",20},
-    {"turf_deciduous",recipe(4, {twigs=1, acorn=1}),"地皮",20},
+    {"turf_deciduous",1,"地皮",20},
     {"turf_desertdirt",2,"地皮",20},
-    {"turf_forest",recipe(4, {twigs=1, pinecone=1}),"地皮",20},
+    {"turf_forest",1,"地皮",20},
     {"turf_fungus",2,"地皮",20},
     {"turf_fungus_green",2,"地皮",20},
     {"turf_fungus_moon",2,"地皮",20},
     {"turf_fungus_red",2,"地皮",20},
-    {"turf_grass",recipe(4, {cutgrass=1, petals=1}),"地皮",20},
+    {"turf_grass",1,"地皮",20},
     {"turf_marsh",2,"地皮",20},
     {"turf_meteor",2,"地皮",20},
     {"turf_monkey_ground",2,"地皮",20},
@@ -536,7 +533,7 @@ local rows = {
     {"greenamulet",3072,"装备",1},
     {"greenstaff",3072,"装备",1},
     {"panflute",256,"装备",1},
-    {"trident",recipe(1, {gnarwail_horn=3, kelp=4, twigs=2}),"装备",1},
+    {"trident",412,"装备",1},
     {"saddle_basic",128,"装备",1},
     {"saddlehorn",42,"装备",1},
     {"brush",128,"装备",1},
@@ -586,45 +583,45 @@ local rows = {
     {"staff_tornado",1024,"双开",1},
 }
 local C = {rows=rows, prices={}, index={}, groups={"全部分类"}}
+-- Cost-only ingredients: do not add them to the trade list.
+local base = {
+    decrease_health=5, bee=12, rabbit=12, mole=24,
+    spore_tall=10, spore_medium=10, spore_small=10,
+}
+-- Optional manual price locks by prefab, e.g. {boards=16}.
+C.overrides = {}
 local seen = {}
 for i,row in ipairs(rows) do
     local id,g = row[1],row[3]
     assert(not C.index[id],id)
     C.index[id] = i
+    base[id],C.prices[id]=row[2],row[2]
     if not seen[g] then
         seen[g]=true
         C.groups[#C.groups+1]=g
     end
 end
 
--- Round once per recipe. Division is exact: remove the remainder first.
-function C.roundUnit(total,output)
-    assert(total>=0 and total%1==0 and output>0 and output%1==0)
-    local remainder=total%output
-    return (total-remainder)/output + (2*remainder>=output and 1 or 0)
-end
-
--- Resolve by prefab key so recipe inputs may occur later in the catalogue.
-local resolving={}
-local function resolve(id)
-    if C.prices[id] then return C.prices[id] end
-    assert(C.index[id] and not resolving[id],"Missing or circular EMC input: "..id)
-    resolving[id]=true
-    local row=rows[C.index[id]]
-    local value=row[2]
-    if type(value)=="table" then
-        local total=0
-        for ingredient,n in pairs(value.inputs) do
-            assert(n>0 and n%1==0,ingredient)
-            total=total+resolve(ingredient)*n
-        end
-        value=C.roundUnit(total,value.output)
+C.roundUnit=pricing.roundUnit
+function C.rebuild(recipes,active)
+    local prices,report=pricing.solve(recipes,base,C.overrides,active)
+    local packed,count={},0
+    for i,row in ipairs(rows) do
+        local id=row[1]
+        row[2],C.prices[id]=prices[id],prices[id]
+        packed[i]=tostring(prices[id])
+        if report.source[id]=="recipe" then count=count+1 end
     end
-    assert(value>0 and value%1==0,id)
-    row[2],C.prices[id],resolving[id]=value,value,nil
-    return value
+    report.calculated=count
+    C.report=report
+    -- The server supplies prices to the UI, even for server-only recipes.
+    C.priceChunks={}
+    local text=table.concat(packed,",")
+    for first=1,#text,420 do
+        C.priceChunks[#C.priceChunks+1]=text:sub(first,first+419)
+    end
+    return report
 end
-for _,row in ipairs(rows) do resolve(row[1]) end
 
 function C.allowed(row,equipment,boss)
     local g=row[3]

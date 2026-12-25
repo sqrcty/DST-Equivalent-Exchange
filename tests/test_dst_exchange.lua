@@ -170,20 +170,70 @@ loop:OnLoad(loop:OnSave())
 assert(loop.units==16999951)
 print("PASS: 20 rates, legacy migration, 10000 round trips and fractional EMC")
 local v=catalog.prices
+local function recipe(inputs,n,product)
+    local list={}
+    for id,amount in pairs(inputs) do list[#list+1]={type=id,amount=amount} end
+    return {ingredients=list,numtogive=n or 1,product=product}
+end
+local solve=require("ee_pricing").solve
+local recipes={
+    a=recipe({b=1,c=1}), b=recipe({a=1}), c=recipe({b=1}),
+    self=recipe({self=1}), dependent=recipe({a=2,b=1}),
+    unknown=recipe({missing=1}), intermediate=recipe({x=3}),
+    final=recipe({intermediate=1,free_tool=0},2),
+    invalid=recipe({x=2},0), manual=recipe({x=100}),
+    decon={is_deconstruction_recipe=true,ingredients={{type="x",amount=1}}},
+    shop={limitedamount=true,ingredients={{type="x",amount=1}}},
+    health={character_ingredients={{type="hp",amount=5}}},
+}
+local base={a=1,b=2,c=3,self=7,dependent=50,unknown=10,x=3,final=30,
+    invalid=42,manual=18,shop=9,decon=8,hp=5,health=10}
+local result,report=solve(recipes,base,{manual=15})
+assert(#report.cycles==2 and result.a==1 and result.b==2 and result.c==3)
+assert(result.self==7 and result.dependent==4 and result.unknown==10)
+assert(result.final==5 and result.manual==15 and result.invalid==42)
+assert(result.shop==9 and result.decon==8 and result.health==25)
+assert(report.surplus.final==1 and report.source.unknown=="fallback")
+local deep={}
+for i=1,3000 do deep["item"..i]=recipe({["item"..(i-1)]=1}) end
+assert(solve(deep,{item0=12,item3000=2}).item3000==12)
+print("PASS: cycles, deep chain, missing inputs, overrides, exclusions and rounding")
+
+AllRecipes={
+    boards=recipe({log=4}), woodie_boards=recipe({log=3},1,"boards"),
+    boards_bunch=recipe({log=5},5,"boards"),
+    rope=recipe({cutgrass=3}), walter_rope=recipe({cutgrass=2},1,"rope"),
+    transmute_twigs=recipe({log=1},2,"twigs"),
+    cutstone=recipe({rocks=3}), gunpowder=recipe({rottenegg=1,charcoal=1,nitre=1}),
+    cannonball_rock_item=recipe({cutstone=2,gunpowder=1},4),
+    trident=recipe({gnarwail_horn=3,kelp=4,twigs=2}),
+    fence_item=recipe({twigs=3,rope=1},6),
+    turf_forest=recipe({twigs=1,pinecone=1},4),
+    turf_grass=recipe({cutgrass=1,petals=1},4),
+    turf_deciduous=recipe({twigs=1,acorn=1},4),
+}
+local report=catalog.rebuild(AllRecipes)
+assert(report.calculated==10 and report.surplus.fence_item==3)
+assert(v.boards==16 and v.rope==3 and v.cutstone==12 and v.gunpowder==20)
+AllRecipes.cutstone.ingredients[1].amount=4
+catalog.rebuild(AllRecipes)
+assert(v.cutstone==16 and v.cannonball_rock_item==13)
+AllRecipes.cutstone.ingredients[1].amount=3
+catalog.rebuild(AllRecipes)
 assert(catalog.roundUnit(24,4)==6 and catalog.roundUnit(8,6)==1)
 assert(catalog.roundUnit(9,6)==2 and catalog.roundUnit(11,6)==2)
 local function verifyRecipe(id,qty,cost,expected)
     assert(v[id]==expected and catalog.rows[catalog.index[id]][2]==expected,id)
-    assert(money.sell(v[id],100)*qty<=money.buy(cost,1),id)
+    assert(v[id]==catalog.roundUnit(cost,qty),id)
 end
-verifyRecipe("cannonball_rock_item",4,2*v.cutstone+v.gunpowder,6)
+verifyRecipe("cannonball_rock_item",4,2*v.cutstone+v.gunpowder,11)
 verifyRecipe("trident",1,3*v.gnarwail_horn+4*v.kelp+2*v.twigs,412)
-verifyRecipe("fence_item",6,3*v.twigs+v.rope,1)
+verifyRecipe("fence_item",6,3*v.twigs+v.rope,2)
 verifyRecipe("turf_forest",4,v.twigs+v.pinecone,1)
 verifyRecipe("turf_grass",4,v.cutgrass+v.petals,1)
 verifyRecipe("turf_deciduous",4,v.twigs+v.acorn,1)
-assert(v.log>=2*v.twigs and v.log<=3*v.twigs and v.rope<=2*v.cutgrass)
-print("PASS: integer rounding, 6 recipes at 100%, Wilson and Walter")
+assert(v.log>=2*v.twigs and v.log<=3*v.twigs and v.rope==3*v.cutgrass)
+print("PASS: integer rounding, default recipes and automatic repricing")
 assert(v.log*4<=3*v.twigs*5 and v.twigs*8<=v.log*5)
 assert(v.marble*4<=6*v.rocks*5)
 print("PASS: account, inventory, persistence, validation, Wilson, "..#catalog.rows.." round trips")
@@ -199,7 +249,8 @@ function Ingredient(id,n) return {id,n} end
 function AddRecipe2(id,ingredients,tech) assert(id=="ee_table" and tech==2 and #ingredients==4) end
 local hook,key,client,server,active,clock,inrange
 function AddPlayerPostInit(fn) hook=fn end
-function AddClientModRPCHandler(ns,id,fn) client=fn end
+client={}
+function AddClientModRPCHandler(ns,id,fn) client[id]=fn end
 function AddModRPCHandler(ns,id,fn) server=fn end
 function GetModRPC(_,id) return id end
 GetClientModRPC=GetModRPC
@@ -247,7 +298,15 @@ local function makeplayer(userid)
     return p
 end
 function SendModRPCToServer(_,...) clock=clock+1 server(ThePlayer,...) end
-function SendModRPCToClient(_,userid,...) assert(userid==ThePlayer.userid) client(...) end
+local buffered={}
+function SendModRPCToClient(id,userid,...)
+    assert(userid==ThePlayer.userid)
+    if id=="prices" then buffered[#buffered+1]={...} return end
+    client[id](...)
+    -- Simulate state arriving before the price chunks, in reverse order.
+    for i=#buffered,1,-1 do client.prices(unpack(buffered[i])) end
+    buffered={}
+end
 dofile("modmain.lua")
 ThePlayer=makeplayer("host")
 active=ThePlayer.HUD
@@ -257,6 +316,7 @@ key()
 assert(active==ThePlayer.HUD)
 inrange=true
 key()
+assert(active.prices[catalog.index.cannonball_rock_item]==11)
 assert(active.total>1 and active.selected==3 and active.buy.hidden)
 local caret = {ShowEditCursor=function(t,v) t.visible=v end}
 active.search.inst={TextWidget=caret}

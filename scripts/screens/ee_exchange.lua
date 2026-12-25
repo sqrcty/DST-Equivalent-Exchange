@@ -158,7 +158,32 @@ local Panel = Class(Screen,function(self, request, nearby)
     self:Refresh()
 end)
 
+function Panel:ReceivePrices(i,count,chunk)
+    self.priceParts=self.priceParts or {}
+    self.priceParts[i]=chunk
+    for j=1,count do if not self.priceParts[j] then return end end
+    local prices={}
+    for part in table.concat(self.priceParts,"",1,count):gmatch("%d+") do
+        prices[#prices+1]=tonumber(part)
+    end
+    if #prices~=#catalog.rows then
+        self.note:SetString("价格同步失败，请检查版本并重新打开")
+        return
+    end
+    self.prices=prices
+    self.priceParts=nil
+    if self.pending then
+        local pending=self.pending
+        self.pending=nil
+        self:ApplyState(unpack(pending))
+    end
+end
+
 function Panel:ApplyState(units,state,message,percent)
+    if not self.prices then
+        self.pending={units,state,message,percent}
+        return
+    end
     self.units = units
     self.sellPercent = money.rate(percent)
     self.rateLabel:SetString("首件回收 · "..self.sellPercent.."%")
@@ -177,7 +202,8 @@ function Panel:Details()
     end
     visible(self.details,self.selected)
     if not self.selected then return end
-    local id,price,group,limit = unpack(catalog.rows[self.selected])
+    local id,_,group,limit = unpack(catalog.rows[self.selected])
+    local price=self.prices[self.selected]
     local data = self.data[self.selected]
     seticon(self.preview,id,108)
     self.nameLabel:SetTruncatedString(title(id),270,nil,true)

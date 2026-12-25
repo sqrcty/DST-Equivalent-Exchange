@@ -1,7 +1,7 @@
 name = "万物等价 · 生存版"
 description = "二本解锁等价转换台。靠近后按 F6。学习消耗一件，卖出比例可调，兑换消耗全价。每人独立存档。"
 author = "Local"
-version = "0.3.2"
+version = "0.4.0"
 api_version = 10
 dst_compatible = true
 all_clients_require_mod = true
