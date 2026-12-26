@@ -1,11 +1,11 @@
 -- Store hundredths of EMC. All prices and rates are integers.
 local M = {scale=100, default=80, max=9007199254740991}
 
-function M.rate(value)
+function M.rate(value,fallback)
     if type(value)=="number" and value>=1 and value<=100 and value%1==0 then
         return value
     end
-    return M.default
+    return fallback or M.default
 end
 
 -- Decimal strings survive save serializers and RPCs without narrowing.

@@ -47,17 +47,20 @@ local function plan(b,account)
     if not out then return "输出已满" end
     local cost=money.buy(catalog.prices[b.target],1)
     if b.units>=cost then return "准备凝聚",out,cost end
+    local tooLow=false
     for i=1,4 do
         local s=b.slots[i]
         if s and s.id~=b.target and learned(account,s.id) then
             local full=money.sell(catalog.prices[s.id],account.sellPercent)
-            local credit=math.floor(full*9/10)
+            local scaled=full*account.condenserPercent
+            local credit=(scaled-scaled%100)/100
+            if credit==0 then tooLow=true end
             if credit>0 and b.units+credit<=Box.cap then
                 return "正在回收",out,cost,i,credit
             end
         end
     end
-    return "等待可用原料"
+    return tooLow and "单件不足 0.01 EMC" or "等待可用原料"
 end
 
 function Box.tick(b,account)
@@ -140,7 +143,8 @@ function Box.snapshot(b,player,owner)
     local role=not b.owner and "未认领" or b.owner==player.userid and "所有者" or "仅查看"
     local status=plan(b,owner)
     return role,b.target or "",money.display(b.units),money.display(account.units),
-        status,table.concat(rows),table.concat(available),b.paused==true
+        status,table.concat(rows),table.concat(available),b.paused==true,
+        account.sellPercent,account.condenserPercent
 end
 
 return Box

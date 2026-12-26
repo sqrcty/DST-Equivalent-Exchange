@@ -90,7 +90,7 @@ local Panel=Class(Screen,function(self,send,valid,x,z)
     self.one=button(root,-214,-139,156,"投入 1",choose("put",1))
     self.ten=button(root,-43,-139,156,"投入 10",choose("put",10))
     self.note=label(root,0,-195,22,"正在读取设备…",cream)
-    label(root,-235,-250,21,"每 10 秒处理一次 · 回收按手动收益的 90% 计算")
+    self.rate=label(root,-220,-250,20,"每 10 秒处理一次")
     self.pause=button(root,125,-250,153,"暂停",function() send("pause") end)
     self.drain=button(root,333,-250,238,"取出全部储能",function() send("drain") end)
 end)
@@ -108,7 +108,12 @@ function Panel:Selection()
     enable(self.ten,canPut)
 end
 
-function Panel:Result(msg,role,target,energy,wallet,status,rows,flags,paused)
+function Panel:Result(msg,role,target,energy,wallet,status,rows,flags,paused,sell,efficiency)
+    if sell and efficiency then
+        local bp=sell*efficiency
+        local percent=string.format("%d.%02d",(bp-bp%100)/100,bp%100):gsub("0+$",""):gsub("%.$","")
+        self.rate:SetString("每 10 秒 · 卖出 "..sell.."% × 效率 "..efficiency.."% = 实际 "..percent.."%")
+    end
     self.flags,self.access,self.output=flags,role,target
     self.role:SetString(role)
     self.wallet:SetString("个人  "..wallet)

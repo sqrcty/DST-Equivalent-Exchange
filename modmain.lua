@@ -47,6 +47,7 @@ local Box=G.require("ee_condenser_rules")
 Box.ensurePrices=ensurePrices
 local money = G.require("ee_money")
 local sellPercent = money.rate(GetModConfigData("sell_percent"))
+local condenserPercent = money.rate(GetModConfigData("condenser_percent"),90)
 local equipment = GetModConfigData("equipment") == true
 local boss = GetModConfigData("boss") == true
 AddPlayerPostInit(function(player)
@@ -54,6 +55,7 @@ AddPlayerPostInit(function(player)
         player:AddComponent("ee_account")
         local account = player.components.ee_account
         account.sellPercent = sellPercent
+        account.condenserPercent = condenserPercent
         account.equipment, account.boss = equipment, boss
     end
 end)

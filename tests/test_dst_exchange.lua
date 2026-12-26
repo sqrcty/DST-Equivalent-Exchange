@@ -261,7 +261,11 @@ TECH={SCIENCE_TWO=2,MAGIC_TWO=3}
 EQUIPSLOTS={HANDS="hands"}
 UICOLOURS={}
 KEY_F6=6
-function GetModConfigData(k) if k=="sell_percent" then return 50 end return "KEY_F6" end
+function GetModConfigData(k)
+    if k=="sell_percent" then return 50 end
+    if k=="condenser_percent" then return 75 end
+    return "KEY_F6"
+end
 function Ingredient(id,n) return {id,n} end
 function AddRecipe2(id,ingredients,tech) assert((id=="ee_table" and tech==2 and #ingredients==4) or (id=="ee_condenser" and tech==3 and #ingredients==4) or (id=="ee_stone" and tech==3 and #ingredients==5)) end
 local hook,key,client,server,active,clock,inrange
@@ -426,6 +430,7 @@ print("PASS: simulated RPC, player isolation, range, pagination, search, learn a
 
 -- Stone UI and server requests, away from any table.
 local account=ThePlayer.components.ee_account
+assert(account.condenserPercent==75 and account.sellPercent==50)
 local inv=ThePlayer.components.inventory
 local held={prefab="ee_stone"}
 function inv:GetEquippedItem(slot) assert(slot=="hands") return held end
@@ -578,10 +583,16 @@ function TheSim:FindEntities(x,y,z,r,tags)
     return nearBox and tags[1]=="ee_condenser" and {machine} or {}
 end
 account.sellPercent=80
+account.condenserPercent=money.rate(nil,90)
 account.known.twigs=true
 inv[1]=spawn("log",10)
 key()
 assert(active.name=="EEBoxScreen" and active.access=="未认领" and not b.owner)
+assert(active.rate.s:find("72%",1,true))
+account.sellPercent,account.condenserPercent=85,95
+active.send("view")
+assert(active.rate.s:find("80.75%",1,true))
+account.sellPercent,account.condenserPercent=80,90
 active.materials[2].button.click()
 active.set.click()
 assert(b.target=="twigs" and b.owner==ThePlayer.userid)
@@ -666,3 +677,29 @@ account.known.twigs=nil
 Box.tick(storage,account)
 assert(storage.units==Box.cap-200 and storage.slots[5].n==1)
 print("PASS: wet inputs, storage priority, account overflow and disabled target")
+
+local auto=configuration_options[2]
+assert(auto.name=="condenser_percent" and auto.default==90 and #auto.options==20)
+assert(money.rate(false,90)==90 and money.rate(101,90)==90 and money.rate(nil)==80)
+account.known.cutgrass=true
+account.known.twigs=true
+for _,sell in ipairs(configuration_options[1].options) do
+    for _,eff in ipairs(auto.options) do
+        account.sellPercent,account.condenserPercent=sell.data,eff.data
+        local trial=Box.new()
+        trial.target="twigs"
+        trial.slots[1]={id="cutgrass",n=1}
+        Box.tick(trial,account)
+        local expected=math.floor(sell.data*eff.data/100)
+        assert(trial.units==expected and (trial.slots[1]==nil)==(expected>0))
+    end
+end
+for _,rate in ipairs({50,90,100}) do
+    account.sellPercent,account.condenserPercent=100,rate
+    local trial=Box.new()
+    trial.target="twigs"
+    trial.slots[1]={id="log",n=10}
+    for i=1,21 do Box.tick(trial,account) end
+    assert(trial.slots[5].n==rate/5 and trial.units==0 and not trial.slots[1])
+end
+print("PASS: 400 rate combinations, sub-cent protection, panel and 100% sell with 50/90/100% efficiency")
